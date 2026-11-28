@@ -20,6 +20,18 @@ def main():
            '--workpath', str(ROOT / 'packaging/build'), str(ROOT / 'packaging/badshop-core.spec')]
     env = {**os.environ, 'LITELLM_LOCAL_MODEL_COST_MAP': 'True'}
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+    if sys.platform == 'linux':
+        # Auditwheel *.libs directories (e.g. pi_heif.libs) may omit $ORIGIN from sibling
+        # shared libraries (libheif -> libde265), causing linuxdeploy AppImage bundling to fail.
+        internal = ROOT / 'packaging/core-dist/badshop-core/_internal'
+        for lib in sorted(internal.glob('*.libs/*.so*')):
+            if lib.is_symlink() or not lib.is_file():
+                continue
+            rpath = subprocess.check_output(['patchelf', '--print-rpath', str(lib)], text=True).strip()
+            parts = [part for part in rpath.split(':') if part]
+            if '$ORIGIN' not in parts:
+                new_rpath = ':'.join(['$ORIGIN', *parts])
+                subprocess.run(['patchelf', '--force-rpath', '--set-rpath', new_rpath, str(lib)], check=True)
     inventory = sorted([{'name': d.metadata['Name'], 'version': d.version,
                          'license': d.metadata.get('License-Expression') or d.metadata.get('License', '')}
                         for d in importlib.metadata.distributions()], key=lambda d: d['name'].lower())
