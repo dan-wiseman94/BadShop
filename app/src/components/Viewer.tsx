@@ -579,12 +579,15 @@ export function Viewer({ onImport, onSelectElement, onOpenHistory }: ViewerProps
           <span>
             {meta.source.creator ?? meta.source.kind} / {meta.source.license ?? "License not provided"}
           </span>
-          {(meta.source.page || meta.source.url) && (
-            <Button
-              onClick={() => run(() => openLink(meta.source!.page ?? meta.source!.url!))}
-              label="View source"
-            />
-          )}
+          {(() => {
+            const sourceUrl = meta.source.page || meta.source.url;
+            return sourceUrl && /^https?:\/\//i.test(sourceUrl) ? (
+              <Button
+                onClick={() => run(() => openLink(sourceUrl))}
+                label="View source"
+              />
+            ) : null;
+          })()}
         </div>
       )}
       <form

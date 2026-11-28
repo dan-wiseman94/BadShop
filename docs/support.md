@@ -13,9 +13,10 @@ actual error and steps that led to it.
 
 If a task stalls, use Stop or Cancel, retain the current project, and retry with a smaller image
 or the manual workflow. If the core disconnects, use the offered reconnect/restart/recovery
-controls. Save recovered work under a new filename until you have checked it. Unsupported
-HEIC images should be converted to PNG/JPEG first; older releases also require conversion
-for AVIF. Model download and memory requirements
+controls. Save recovered work under a new filename until you have checked it. Standard HEIC/HEIF
+and AVIF photos are supported directly in 0.7.2+; older 0.4.x releases require conversion to
+PNG/JPEG first, and vendor-proprietary HEIF extensions rejected by the decoder can still be
+exported as PNG/JPEG from your photo app. Model download and memory requirements
 are listed in [compatibility.md](compatibility.md).
 
 There is currently no published paid-support SLA, subscription promise, hosted-generation quota,

@@ -1,6 +1,7 @@
 """Compressed image bytes must be decoded outside the desktop core process."""
 import io
 import os
+from pathlib import Path
 import tempfile
 import threading
 
@@ -85,8 +86,7 @@ def test_malformed_phone_image_is_refused_without_changing_document():
 
 
 def test_heic_worker_import_and_project_keep_original_and_decoded_pixels(tmp_path, monkeypatch):
-    source = Image.new("RGB", (64, 32), (30, 140, 220))
-    raw = encoded(source, "HEIF", quality=-1)
+    raw = (Path(__file__).parent / "fixtures" / "phone_sample.heic").read_bytes()
     expected = ArtifactStore()
     work, original = expected.import_image(raw, "phone.heic")
     assert original.format == "HEIF"
@@ -145,9 +145,9 @@ def test_media_worker_timeout_removes_owned_source_copy_and_child(tmp_path, monk
     # Inject a stalled native-decoder stand-in into the real spawned worker.
     # No production test hook: spawn inherits this test-only import path.
     pidfile = tmp_path / "decoder.pid"
-    (tmp_path / "av.py").write_text(
-        "import os,time,pathlib\nclass FFmpegError(Exception): pass\n"
-        f"def open(*args, **kwargs):\n    pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()))\n    time.sleep(60)\n")
+    (tmp_path / "cv2.py").write_text(
+        "import os,time,pathlib\nCAP_FFMPEG = 1900\n"
+        f"def VideoCapture(*args, **kwargs):\n    pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()))\n    time.sleep(60)\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"private video test fixture")

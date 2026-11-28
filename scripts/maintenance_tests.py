@@ -166,6 +166,22 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(set(snapshot(root, 'HEAD')), {'core/src/a.py'})
             self.assertEqual(set(snapshot(root, None)), {'core/src/new.py'})
 
+    def test_regression_probe_anchors_exist_uniquely_in_source(self):
+        import prove_regression
+        for name, (relative, before, _after, _test) in prove_regression.PROBES.items():
+            text = (ROOT / 'core/src' / relative).read_text(encoding='utf-8')
+            self.assertEqual(text.count(before), 1, f'Probe {name} target {relative} drifted from unique match')
+
+    def test_ci_scope_runs_packaging_when_bundled_license_changes(self):
+        import ci_scope
+        self.assertEqual(ci_scope.classify(['README.md'])['native'], False)
+        self.assertEqual(ci_scope.classify(['LICENSE']), {
+            'core': True,
+            'frontend': True,
+            'native': True,
+            'reason': 'Changed-path classification; unknown/shared paths broaden coverage',
+        })
+
 
 if __name__ == '__main__':
     unittest.main()

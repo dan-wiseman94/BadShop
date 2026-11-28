@@ -13,6 +13,23 @@ use std::{
 const LOG_LIMIT: u64 = 2 * 1024 * 1024;
 static LOG_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+fn open_private_append(path: &std::path::Path) -> std::io::Result<fs::File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opts.mode(0o600);
+        let file = opts.open(path)?;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        return Ok(file);
+    }
+    #[cfg(not(unix))]
+    {
+        opts.open(path)
+    }
+}
+
 fn drain_log(reader: &mut impl Read, path: &std::path::Path) -> std::io::Result<()> {
     let mut chunk = [0_u8; 8192];
     loop {
@@ -23,7 +40,7 @@ fn drain_log(reader: &mut impl Read, path: &std::path::Path) -> std::io::Result<
         // A previous process's pipe may still be draining after restart. Open
         // the current file under the same lock instead of retaining a rotated fd.
         let _guard = LOG_WRITE_LOCK.lock().unwrap();
-        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+        let mut file = open_private_append(path)?;
         let size = file.metadata()?.len();
         if size + count as u64 > LOG_LIMIT {
             if size > LOG_LIMIT {
@@ -40,22 +57,57 @@ fn drain_log(reader: &mut impl Read, path: &std::path::Path) -> std::io::Result<
             if previous.exists() {
                 fs::remove_file(&previous)?;
             }
-            fs::rename(path, previous)?;
-            file = OpenOptions::new().create(true).append(true).open(path)?;
+            fs::rename(path, &previous)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&previous, fs::Permissions::from_mode(0o600));
+            }
+            file = open_private_append(path)?;
         }
         file.write_all(&chunk[..count])?;
     }
 }
 
-pub fn log_tail(path: &std::path::Path) -> std::io::Result<String> {
+fn read_tail_lines(path: &std::path::Path) -> std::io::Result<Vec<String>> {
     let mut file = fs::File::open(path)?;
-    let start = file.metadata()?.len().saturating_sub(64 * 1024);
+    let len = file.metadata()?.len();
+    let start = len.saturating_sub(64 * 1024);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     file.take(64 * 1024).read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let mut lines = text.lines().rev().take(200).collect::<Vec<_>>();
+    let slice = if start > 0 {
+        match bytes.iter().position(|&b| b == b'\n') {
+            Some(pos) => &bytes[pos + 1..],
+            None => &bytes[..],
+        }
+    } else {
+        &bytes[..]
+    };
+    let text = String::from_utf8_lossy(slice);
+    let mut lines = text
+        .lines()
+        .rev()
+        .take(200)
+        .map(String::from)
+        .collect::<Vec<_>>();
     lines.reverse();
+    Ok(lines)
+}
+
+pub fn log_tail(path: &std::path::Path) -> std::io::Result<String> {
+    let lines = match read_tail_lines(path) {
+        Ok(lines) if !lines.is_empty() => lines,
+        Ok(_) => read_tail_lines(&path.with_extension("previous.log")).unwrap_or_default(),
+        Err(err) => {
+            if let Ok(prev) = read_tail_lines(&path.with_extension("previous.log")) {
+                if !prev.is_empty() {
+                    return Ok(prev.join("\n"));
+                }
+            }
+            return Err(err);
+        }
+    };
     Ok(lines.join("\n"))
 }
 
@@ -105,6 +157,109 @@ pub fn parse_handshake(line: &str, log_path: &std::path::Path) -> Result<Connect
     }
     c.log_path = log_path.to_string_lossy().into();
     Ok(c)
+}
+
+#[cfg(windows)]
+struct WinJob(std::os::windows::io::RawHandle);
+#[cfg(windows)]
+unsafe impl Send for WinJob {}
+#[cfg(windows)]
+impl WinJob {
+    fn assign(child: &Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        #[repr(C)]
+        #[derive(Default)]
+        struct BasicLimitInfo {
+            per_process_user_time_limit: i64,
+            per_job_user_time_limit: i64,
+            limit_flags: u32,
+            minimum_working_set_size: usize,
+            maximum_working_set_size: usize,
+            active_process_limit: u32,
+            affinity: usize,
+            priority_class: u32,
+            scheduling_class: u32,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct IoCounters {
+            read_ops: u64,
+            write_ops: u64,
+            other_ops: u64,
+            read_bytes: u64,
+            write_bytes: u64,
+            other_bytes: u64,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct ExtendedLimitInfo {
+            basic: BasicLimitInfo,
+            io_info: IoCounters,
+            process_memory_limit: usize,
+            job_memory_limit: usize,
+            peak_process_memory_used: usize,
+            peak_job_memory_used: usize,
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CreateJobObjectW(
+                attrs: *const core::ffi::c_void,
+                name: *const u16,
+            ) -> std::os::windows::io::RawHandle;
+            fn SetInformationJobObject(
+                job: std::os::windows::io::RawHandle,
+                class: i32,
+                info: *const core::ffi::c_void,
+                len: u32,
+            ) -> i32;
+            fn AssignProcessToJobObject(
+                job: std::os::windows::io::RawHandle,
+                process: std::os::windows::io::RawHandle,
+            ) -> i32;
+            fn CloseHandle(handle: std::os::windows::io::RawHandle) -> i32;
+        }
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info = ExtendedLimitInfo::default();
+            info.basic.limit_flags = 0x00002000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if SetInformationJobObject(
+                job,
+                9, // JobObjectExtendedLimitInformation
+                (&info as *const ExtendedLimitInfo).cast(),
+                std::mem::size_of::<ExtendedLimitInfo>() as u32,
+            ) == 0
+                || AssignProcessToJobObject(job, child.as_raw_handle()) == 0
+            {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self(job))
+        }
+    }
+
+    fn kill_all(&mut self) {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn TerminateJobObject(job: std::os::windows::io::RawHandle, exit_code: u32) -> i32;
+            fn CloseHandle(handle: std::os::windows::io::RawHandle) -> i32;
+        }
+        if !self.0.is_null() {
+            unsafe {
+                TerminateJobObject(self.0, 1);
+                CloseHandle(self.0);
+            }
+            self.0 = std::ptr::null_mut();
+        }
+    }
+}
+#[cfg(windows)]
+impl Drop for WinJob {
+    fn drop(&mut self) {
+        self.kill_all();
+    }
 }
 
 fn terminate(child: &mut Child) {
@@ -165,64 +320,72 @@ impl Supervisor {
             };
             loop {
                 publish("starting", attempt, None, None);
-                let launched =
-                    (|| -> Result<(Child, mpsc::Receiver<Result<String, String>>), String> {
-                        if let Some(parent) = launch.log_path.parent() {
-                            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                let launched = (|| -> Result<_, String> {
+                    if let Some(parent) = launch.log_path.parent() {
+                        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    let mut cmd = Command::new(&launch.program);
+                    cmd.args(&launch.args)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped());
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::process::CommandExt;
+                        cmd.process_group(0);
+                    }
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                    }
+                    let mut child = cmd.spawn().map_err(|e| format!("Can't start core: {e}"))?;
+                    #[cfg(windows)]
+                    let job = WinJob::assign(&child);
+                    let stdout = child.stdout.take().unwrap();
+                    let mut stderr = child.stderr.take().unwrap();
+                    let log_path = launch.log_path.clone();
+                    thread::spawn(move || {
+                        if drain_log(&mut stderr, &log_path).is_err() {
+                            // A full/unwritable log disk must not block the core's stderr pipe.
+                            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
                         }
-                        let mut cmd = Command::new(&launch.program);
-                        cmd.args(&launch.args)
-                            .stdin(Stdio::piped())
-                            .stdout(Stdio::piped())
-                            .stderr(Stdio::piped());
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::process::CommandExt;
-                            cmd.process_group(0);
-                        }
-                        #[cfg(windows)]
-                        {
-                            use std::os::windows::process::CommandExt;
-                            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-                        }
-                        let mut child =
-                            cmd.spawn().map_err(|e| format!("Can't start core: {e}"))?;
-                        let stdout = child.stdout.take().unwrap();
-                        let mut stderr = child.stderr.take().unwrap();
-                        let log_path = launch.log_path.clone();
-                        thread::spawn(move || {
-                            if drain_log(&mut stderr, &log_path).is_err() {
-                                // A full/unwritable log disk must not block the core's stderr pipe.
-                                let _ = std::io::copy(&mut stderr, &mut std::io::sink());
-                            }
-                        });
-                        let (ready_tx, ready_rx) = mpsc::channel();
-                        thread::spawn(move || {
-                            let mut reader = BufReader::new(stdout);
-                            let mut line = String::new();
-                            let result = reader
-                                .by_ref()
-                                .take(65536)
-                                .read_line(&mut line)
-                                .map_err(|e| e.to_string())
-                                .map(|_| line);
-                            let _ = ready_tx.send(result);
-                            // Keep draining if a dependency prints after startup, so its pipe cannot fill.
-                            let _ = std::io::copy(&mut reader, &mut std::io::sink());
-                        });
-                        Ok((child, ready_rx))
-                    })();
+                    });
+                    let (ready_tx, ready_rx) = mpsc::channel();
+                    thread::spawn(move || {
+                        let mut reader = BufReader::new(stdout);
+                        let mut line = String::new();
+                        let result = reader
+                            .by_ref()
+                            .take(65536)
+                            .read_line(&mut line)
+                            .map_err(|e| e.to_string())
+                            .map(|_| line);
+                        let _ = ready_tx.send(result);
+                        // Keep draining if a dependency prints after startup, so its pipe cannot fill.
+                        let _ = std::io::copy(&mut reader, &mut std::io::sink());
+                    });
+                    #[cfg(windows)]
+                    return Ok(((child, job), ready_rx));
+                    #[cfg(not(windows))]
+                    Ok(((child, ()), ready_rx))
+                })();
                 let mut restart = false;
                 let mut failure = None;
+                let mut ready_since: Option<Instant> = None;
                 match launched {
                     Err(e) => failure = Some(e),
-                    Ok((mut child, ready)) => {
+                    Ok(((mut child, mut _job), ready)) => {
                         let deadline = Instant::now() + Duration::from_secs(30);
                         let mut connected = false;
                         loop {
                             match rx.try_recv() {
                                 Ok(Control::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
                                     terminate(&mut child);
+                                    #[cfg(windows)]
+                                    if let Some(mut j) = _job.take() {
+                                        j.kill_all();
+                                    }
                                     publish("stopped", attempt, None, None);
                                     return;
                                 }
@@ -239,6 +402,7 @@ impl Supervisor {
                                             Ok(c) => {
                                                 publish("ready", attempt, Some(c), None);
                                                 connected = true;
+                                                ready_since = Some(Instant::now());
                                             }
                                             Err(e) => {
                                                 failure = Some(e);
@@ -278,9 +442,22 @@ impl Supervisor {
                             thread::sleep(Duration::from_millis(50));
                         }
                         terminate(&mut child);
+                        #[cfg(windows)]
+                        if let Some(mut j) = _job.take() {
+                            j.kill_all();
+                        }
                     }
                 }
+                if ready_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(30)) {
+                    attempt = 0;
+                }
                 if restart {
+                    while let Ok(msg) = rx.try_recv() {
+                        if matches!(msg, Control::Stop) {
+                            publish("stopped", attempt, None, None);
+                            return;
+                        }
+                    }
                     attempt = 0;
                     continue;
                 }
@@ -291,6 +468,12 @@ impl Supervisor {
                 publish("failed", attempt, None, failure);
                 match rx.recv() {
                     Ok(Control::Restart) => {
+                        while let Ok(msg) = rx.try_recv() {
+                            if matches!(msg, Control::Stop) {
+                                publish("stopped", attempt, None, None);
+                                return;
+                            }
+                        }
                         attempt = 0;
                     }
                     _ => {

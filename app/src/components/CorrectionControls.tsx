@@ -79,9 +79,14 @@ export function CorrectionControls({ tool, stepId, value, change, disabled }: {
   const box = Array.isArray(value.fit_box) ? value.fit_box as number[] : null;
   const fittedScale = box && piece ? Math.max(Math.abs(box[2] - box[0]) / piece.meta.width,
     Math.abs(box[3] - box[1]) / piece.meta.height) * Number(value.scale ?? 1) : null;
-  const width = fittedScale && piece ? Math.max(1, Math.round(piece.meta.width * fittedScale)) : Number(value.width ?? piece?.meta.width ?? 100);
-  const height = fittedScale && piece ? Math.max(1, Math.round(piece.meta.height * fittedScale))
-    : Number(value.height ?? (piece ? piece.meta.height * width / piece.meta.width : width));
+  const rawWidth = Number(value.width ?? piece?.meta.width ?? 100);
+  const width = fittedScale && piece
+    ? Math.max(1, Math.round(piece.meta.width * fittedScale))
+    : (Number.isFinite(rawWidth) && rawWidth > 0 ? rawWidth : (piece?.meta.width ?? 100));
+  const rawHeight = Number(value.height ?? (piece ? piece.meta.height * width / piece.meta.width : width));
+  const height = fittedScale && piece
+    ? Math.max(1, Math.round(piece.meta.height * fittedScale))
+    : (Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : width);
   const recordedBox = tool === "text" && !value.tail && step?.params.image === value.image
     && Array.isArray(step?.data?.element_bounds) ? step.data.element_bounds as number[] : null;
   const recordedCenter = recordedBox?.length === 4 && recordedBox.every(Number.isFinite)
@@ -208,7 +213,10 @@ export function CorrectionControls({ tool, stepId, value, change, disabled }: {
         value={Number(value.rotate ?? 0)} onChange={(event) => update({ rotate: Number(event.target.value) })} /></label>
       {tool === "paste" && <>
         <label>Width <input type="number" min={1} max={1000} disabled={disabled} value={width}
-          onChange={(event) => update({ width: event.target.valueAsNumber, at, anchor, fit_box: undefined })} /></label>
+          onChange={(event) => {
+            const n = event.target.valueAsNumber;
+            if (Number.isFinite(n)) update({ width: Math.max(1, Math.min(1000, Math.round(n))), at, anchor, fit_box: undefined });
+          }} /></label>
         <button type="button" disabled={disabled} onClick={() => update({ flip: !value.flip })}>Flip piece</button>
       </>}
     </>}

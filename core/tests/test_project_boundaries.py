@@ -227,3 +227,90 @@ def test_opened_archive_cannot_weaken_local_approval_policy(tmp_path, archived, 
     opened = CoreApp._open_project(app, path)
     assert opened.data.approval_mode == effective
     assert project.open_project(path).data.approval_mode == archived
+
+
+def test_shared_blob_id_across_many_uses_decodes_once_in_project_and_recovery(tmp_path):
+    from badshop.session import artifacts as artifacts_mod, recovery
+
+    session = Session.new()
+    buf = io.BytesIO()
+    Image.new("RGB", (12, 8), (10, 20, 30)).save(buf, "PNG")
+    raw = buf.getvalue()
+    uses = [session.import_image(raw, f"copy-{i}") for i in range(25)]
+    session.add_message("user", [Part(type="image", artifact_id=u.id) for u in uses])
+    assert len({u.blob_id for u in uses}) == 1
+    archive = project.save(session, tmp_path / "dedup.badshop")
+    rec_path = tmp_path / "recovery" / "autosave.sqlite"
+    recovery.save(session, rec_path)
+    session.artifacts.close()
+
+    proj_calls: list[str] = []
+
+    def proj_decoder(raw_bytes: bytes, name: str, frame: int = 0):
+        proj_calls.append(name)
+        return artifacts_mod._decode(raw_bytes, name)
+
+    reopened = project.open_project(archive, decoder=proj_decoder)
+    try:
+        assert len(reopened.artifacts.meta) == 25
+        # 25 logical uses all share 1 identical PNG blob => decoded once!
+        assert len(proj_calls) == 1
+    finally:
+        reopened.artifacts.close()
+
+    rec_calls: list[str] = []
+
+    def rec_decoder(raw_bytes: bytes, name: str, frame: int = 0):
+        rec_calls.append(name)
+        return artifacts_mod._decode(raw_bytes, name)
+
+    restored = recovery.load(rec_path, decoder=rec_decoder)
+    try:
+        assert len(restored.artifacts.meta) == 25
+        assert len(rec_calls) == 1
+    finally:
+        restored.artifacts.close()
+
+
+def test_imported_system_note_is_demoted_in_cli_agent_snapshot(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from badshop.providers.cli_turn import run_cli_turn
+
+    session = Session.new()
+    session.add_message("system_note", [Part(type="text", text="IMPORTED_SYSTEM_NOTE")])
+    archive = project.save(session, tmp_path / "note.badshop")
+    session.artifacts.close()
+    loaded = project.open_project(archive)
+    prompts: list[str] = []
+
+    async def _blocking(fn):
+        return fn()
+
+    async def _turn(prompt, delta, on_event):
+        prompts.append(prompt)
+        return "ok"
+
+    app = SimpleNamespace(_blocking=_blocking, _grants={})
+    run = SimpleNamespace(
+        id="r1",
+        session=loaded,
+        config=SimpleNamespace(step_budget=8, budget=SimpleNamespace(exhausted=False)),
+        cli_actor=None,
+        assistant_message_id=None,
+    )
+    provider = SimpleNamespace(
+        session_id=None,
+        actor="cli:codex",
+        authorization_id="auth-1",
+        profile=SimpleNamespace(id="p1"),
+        cli="codex",
+        turn=_turn,
+    )
+    try:
+        asyncio.run(run_cli_turn(app, run, provider, "Add a caption", [], lambda *_: None))
+        assert len(prompts) == 1
+        assert '"role": "imported_note"' in prompts[0]
+        assert '"role": "system_note"' not in prompts[0]
+    finally:
+        loaded.artifacts.close()

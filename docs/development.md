@@ -517,3 +517,30 @@ Candidates never commit, merge or publish. Review lock/manifest changes, run the
 relevant checks and exact-lock security gates on the resulting PR, and keep unrelated
 stack upgrades in separate PRs. Preserve compatibility pins until their documented
 platform constraint is removed and verified.
+
+`.github/dependabot.yml` opens weekly pull requests for `uv` (`/core`), `pnpm` (`/app`),
+`cargo` (`/app/src-tauri`), and GitHub Actions while keeping pixel/inference libraries in
+individual PRs for output and license review. `dependency-check.yml` remains active for
+full candidate browser/core and Rust validation before promoting lockfile updates.
+
+### Editor tasks and disposable MCP Inspector
+
+`.vscode/` configures Python (`core/.venv`), Ruff (`core/pyproject.toml`), `rust-analyzer`
+(`app/src-tauri/Cargo.toml`), workspace TypeScript, and `Tasks: Run Task` shortcuts for
+focused verification, task start/finish, trace viewing, and the MCP Inspector.
+
+To inspect the live MCP tool schemas and `view` output in a disposable scratch directory
+without touching user config, data, logs, or keychains:
+
+```sh
+npx --yes @modelcontextprotocol/inspector@2.15.0 uv run --project core --locked python scripts/inspect_mcp.py
+```
+
+Pass `--image /path/to/photo.png` to seed a specific image instead of the 64×64 magenta
+sample. All scratch files and owned worker processes are removed when the session closes.
+
+To exercise the opt-in private X11 screen-capture and portal regressions locally on Linux:
+
+```sh
+env -u WAYLAND_DISPLAY BADSHOP_PRIVATE_CAPTURE_TEST=1 xvfb-run -a --server-args="-screen 0 800x600x24" dbus-run-session uv run --project core --locked pytest core/tests/test_screen_capture.py core/tests/test_capture_portal.py -q
+```

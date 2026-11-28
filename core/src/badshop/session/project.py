@@ -550,17 +550,30 @@ def open_project(path: Path, **session_kw) -> Session:
             if problem:
                 raise _too_big(path, problem)
             artifacts = ArtifactStore(decoder=session_kw.get("decoder"))
+            decoded_blobs: dict[str, tuple[ArtifactMeta, Path]] = {}
             for aid, meta in data.artifacts.items():
+                cached = decoded_blobs.get(meta.blob_id)
+                if cached is not None:
+                    template, blob_path = cached
+                    artifacts.add_verified_use(
+                        template, blob_path, identity=aid, label=meta.label,
+                        produced_by=meta.produced_by, source=meta.source,
+                        original_id=meta.original_id, invocation_id=meta.invocation_id,
+                        output_key=meta.output_key, input_ids=meta.inputs,
+                        legacy_identity=meta.legacy_identity,
+                    )
+                    continue
                 blob = _read(path, zf, members[meta.blob_id], MAX_MEMBER_BYTES)
                 if hashlib.sha256(blob).hexdigest() != meta.blob_id:
                     raise _damaged(path, f"artifact {short(aid)} doesn't match its id")
                 try:  # decodes through the import formats only (never EPS), within MAX_IMPORT_PIXELS
-                    artifacts.add(blob, meta.label, produced_by=meta.produced_by, source=meta.source,
-                                  original_id=meta.original_id, identity=aid,
-                                  invocation_id=meta.invocation_id, output_key=meta.output_key,
-                                  input_ids=meta.inputs, legacy_identity=meta.legacy_identity)
+                    first = artifacts.add(blob, meta.label, produced_by=meta.produced_by, source=meta.source,
+                                          original_id=meta.original_id, identity=aid,
+                                          invocation_id=meta.invocation_id, output_key=meta.output_key,
+                                          input_ids=meta.inputs, legacy_identity=meta.legacy_identity)
                 except EngineError as e:
                     raise _damaged(path, f"artifact {short(aid)} can't be opened: {e.message}") from None
+                decoded_blobs[meta.blob_id] = (first, artifacts._data[first.id])
     except EngineError:
         raise
     except (FileNotFoundError, IsADirectoryError, PermissionError) as e:

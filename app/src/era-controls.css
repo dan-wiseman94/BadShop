@@ -36,6 +36,7 @@
   background: radial-gradient(ellipse at 15% 115%, #76a83b 0 25%, transparent 25.3%), linear-gradient(#2469c6, #8fceff);
 }
 :root[data-theme="xp"] .app-header { background: linear-gradient(#2d8afa, #0755cc 15%, #0346af 85%, #003b95); color: #fff; }
+:root[data-theme="xp"] .app-header :is(.provider-symbol, select) { color: #fff; }
 :root[data-theme="xp"] .brand { color: #fff; text-shadow: 1px 2px #003183; }
 :root[data-theme="xp"] .window { padding: 3px; }
 :root[data-theme="xp"] .title-bar { min-height: 32px; }
@@ -110,3 +111,81 @@
 :root[data-theme="y2k"] .pane-heading { background: repeating-linear-gradient(#f6f6fb 0 1px, #d9dce6 1px 2px); }
 :root[data-theme="y2k"] .quick-cards > button { display: flex; white-space: normal; border-radius: 8px; }
 :root[data-theme="y2k"] .quick-cards > button::before { display: none; }
+
+/* Arcade primary/action buttons must meet 4.5:1 text contrast over NES.css defaults. */
+:root[data-theme="arcade"] body button:is(.is-primary, .primary, .export, .send, .active, [aria-pressed="true"]):not(.recorded-element, .theme-card, .quick-cards button) {
+  background-color: #ffe238;
+  background: #ffe238;
+  color: #080a0e;
+}
+:root[data-theme="arcade"] body button:is(.is-primary, .primary, .export, .send, .active, [aria-pressed="true"]):not(.recorded-element, .theme-card, .quick-cards button):hover:not(:disabled) {
+  background-color: #ffea6c;
+  background: #ffea6c;
+  color: #080a0e;
+}
+:root[data-theme="arcade"] body button:is(.is-primary, .primary, .export, .send, .active, [aria-pressed="true"]):not(.recorded-element)::after {
+  box-shadow: inset -4px -4px #b89200;
+}
+
+/* Preserve >= 24x24 CSS px pointer targets on compact icon controls across themes. */
+:root[data-theme] :is(.toast button, .error-notice > button:last-child, .attachments > div > button:last-child, .detail-heading button, .modal-heading > button) {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+/* Artwork thumbnails and canvas hit-areas must never inherit era button chrome, gloss, filters or relative positioning. */
+:root body button.artifact-thumb,
+:root[data-theme] body button.artifact-thumb {
+  padding: 0;
+  margin: 0;
+  border-image: none;
+  filter: none;
+  transform: none;
+}
+:root[data-theme="terminal"] body button.artifact-thumb {
+  padding: 2px;
+}
+:root body button.artifact-thumb::before,
+:root body button.artifact-thumb::after,
+:root[data-theme] body button.artifact-thumb::before,
+:root[data-theme] body button.artifact-thumb::after,
+:root[data-theme="y2k"] :is(.material-library .artifact-list > button, .project-home-open)::before {
+  content: none;
+  display: none;
+}
+:root[data-theme="y2k"] :is(button.artifact-thumb, .quick-cards button, .material-library .artifact-list > button, .project-home-open):is(:hover, :active) {
+  filter: none;
+}
+:root body button.recorded-element,
+:root[data-theme] body button.recorded-element {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid transparent;
+  border-image: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: none;
+  filter: none;
+  transform: none;
+  cursor: pointer;
+}
+:root body button.recorded-element::before,
+:root body button.recorded-element::after,
+:root[data-theme] body button.recorded-element::before,
+:root[data-theme] body button.recorded-element::after {
+  content: none;
+  display: none;
+}
+:root body button.recorded-element:is(:hover, :focus-visible, [aria-pressed="true"]),
+:root[data-theme] body button.recorded-element:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: #ff00ff22;
+  outline: 2px solid #ff00ff;
+  outline-offset: 0;
+  box-shadow: none;
+  filter: none;
+  transform: none;
+}

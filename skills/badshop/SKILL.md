@@ -53,6 +53,18 @@ Install the package with `uv tool install badshop` after its first PyPI release,
 | `save IMAGE` | JPEG at quality 35 (`--quality`, `--passes N` to recompress N times). `--lowres 0.3` for potato quality; `--gif` for a dithered 64-color GeoCities GIF (`--colors`). |
 | `deepfry IMAGE` | Deep-fried meme treatment: red/yellow cast, blown-out saturation and contrast, oversharpened halos, grain, rounds of low-quality JPEG. `--level 1-5` (default 3), `--no-tint`. Replaces `save`. |
 | `animate IMAGE [IMAGE...]` | Animated GIF. Several images alternate (e.g. with and without lasers for flashing laser eyes). `--effect shake\|flash\|zoom\|spin` (`--amount` = shake px or final zoom factor, `--at X Y` zoom target), `--fry N` deep-fries every frame (zoom ramps up to N as it closes in: the classic zoom-and-enhance fry), `--delay` ms. |
+| `export IMAGE` | Copy a finished image into the output folder without re-encoding. |
+
+### Expansion tools (`0.7.2+`)
+
+| Command | What it does |
+| --- | --- |
+| `discover "words"` / `acquire URL` | Search curated public image collections with preview candidates before importing a selected image with source attribution, or browse `collection_items` (IIIF, Internet Archive, Lospec). |
+| `layout` / `retro_layout` | Arrange images and captions into structured card/comic/newspaper/flyer templates or 28 period-specific retro layouts (`retro_layout`). |
+| `canvas` / `pattern` / `transform` | Create solid or tiled canvases, seeded stars/checks/grid/scanlines/confetti, or crop/resize/rotate/flip an image with hard pixels. |
+| `bitmap_text` / `palette` | Render bundled 6×11 Latin-1 bitmap text or map colors to mono, CGA, EGA, Game Boy, web-safe, or custom palettes with optional dithering. |
+| `pair_images` / `slice_sheet` | Preview subject/background combinations or slice sprite-sheet grids into separate images. |
+| `animation_edit` / `animate_sticker` / `export_profile` | Reorder/trim/caption short GIF frames, compose animated stickers, or export exact-size 88×31 buttons, blinkies, avatars, signatures, and wallpapers. |
 
 ### Recipes
 

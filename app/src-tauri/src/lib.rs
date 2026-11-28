@@ -82,6 +82,35 @@ async fn core_connection(core: State<'_, Core>) -> Result<Connection, String> {
 fn core_restart(core: State<'_, Core>) -> Result<(), String> {
     core.0.restart()
 }
+pub(crate) fn redact_diagnostics(body: &str) -> String {
+    let data_uri = regex::Regex::new(r#"(?i)data:[^\s,;]+(?:;[^\s,]+)*,[^\s"']+"#).unwrap();
+    let url_user = regex::Regex::new(r#"(?i)(https?://)[^\s/@]+(?::[^\s/@]*)?@"#).unwrap();
+    let url_query = regex::Regex::new(r#"(?i)(https?://[^\s?"'<>]+)\?[^\s"'<>]+"#).unwrap();
+    let rel_query = regex::Regex::new(
+        r#"(?i)([?&](?:api[_-]?key|key|access[_-]?token|refresh[_-]?token|token|secret|password)=)[^\s&#"']+"#,
+    )
+    .unwrap();
+    let auth_scheme = regex::Regex::new(r#"(?i)\b(bearer|basic)\s+[^\s"',;}]+"#).unwrap();
+    let assignment = regex::Regex::new(
+        r#"(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)\b(?:\s+provided)?[\s"':=]+)(?:(?:bearer|basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s",;}]+)"#,
+    )
+    .unwrap();
+    let standalone_tokens = regex::Regex::new(
+        r#"\b(?:sk-[A-Za-z0-9_-]{12,}|pk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,})\b"#,
+    )
+    .unwrap();
+
+    let value = data_uri.replace_all(body, "[REDACTED]");
+    let value = url_user.replace_all(&value, "${1}[REDACTED]@");
+    let value = url_query.replace_all(&value, "${1}?[REDACTED]");
+    let value = rel_query.replace_all(&value, "${1}[REDACTED]");
+    let value = assignment.replace_all(&value, "${1}[REDACTED]");
+    let value = auth_scheme.replace_all(&value, "${1} [REDACTED]");
+    standalone_tokens
+        .replace_all(&value, "[REDACTED]")
+        .into_owned()
+}
+
 #[tauri::command]
 fn diagnostics(app: tauri::AppHandle) -> Result<String, String> {
     let log = app
@@ -90,17 +119,13 @@ fn diagnostics(app: tauri::AppHandle) -> Result<String, String> {
         .map_err(|e| e.to_string())?
         .join("shell.log");
     let body = supervisor::log_tail(&log).unwrap_or_default();
-    let secrets = regex::Regex::new(
-        r#"(?i)(bearer\s+|(?:api[_-]?key|token|password|secret)[\s\"':=]+)[^\s\",;}]+"#,
-    )
-    .unwrap();
     Ok(format!(
         "badshop {}\nOS: {} {}\nLog: {}\n\n{}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
         log.display(),
-        secrets.replace_all(&body, "${1}[REDACTED]")
+        redact_diagnostics(&body)
     ))
 }
 
@@ -207,4 +232,38 @@ pub fn run() {
                 app.state::<Core>().0.stop();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_diagnostics;
+
+    #[test]
+    fn diagnostics_redact_provider_errors_query_keys_and_auth_headers() {
+        let sample = [
+            "badshop 0.7.2 started on 127.0.0.1:43123",
+            "Error: Incorrect API key provided: sk-proj-secret1234567890abcdef.",
+            "GET https://generativelanguage.googleapis.com/v1beta/models?key=AIzaSySecret123456789012345",
+            "POST /v1beta/models:generateContent?key=AIzaSyInline123456789012345",
+            "Authorization: Basic dXNlcjpzZWNyZXQ=",
+            "https://alice:hunter2@example.com/v1/chat",
+            "token=ghp_abcdefghijklmnopqrstuvwxyz1234",
+        ]
+        .join("\n");
+        let redacted = redact_diagnostics(&sample);
+        assert!(redacted.contains("badshop 0.7.2 started on 127.0.0.1:43123"));
+        for leaked in [
+            "sk-proj-secret1234567890abcdef",
+            "AIzaSySecret123456789012345",
+            "AIzaSyInline123456789012345",
+            "dXNlcjpzZWNyZXQ=",
+            "hunter2",
+            "ghp_abcdefghijklmnopqrstuvwxyz1234",
+        ] {
+            assert!(
+                !redacted.contains(leaked),
+                "leaked secret: {leaked} in {redacted}"
+            );
+        }
+    }
 }

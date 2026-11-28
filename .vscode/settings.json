@@ -1,0 +1,19 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/core/.venv",
+  "python.testing.pytestEnabled": true,
+  "python.testing.unittestEnabled": false,
+  "python.testing.cwd": "${workspaceFolder}/core",
+  "python.testing.pytestArgs": ["tests"],
+  "python.testing.autoTestDiscoverOnSaveEnabled": false,
+  "python.analysis.extraPaths": ["${workspaceFolder}/core/src"],
+  "ruff.configuration": "${workspaceFolder}/core/pyproject.toml",
+  "rust-analyzer.linkedProjects": ["app/src-tauri/Cargo.toml"],
+  "typescript.tsdk": "app/node_modules/typescript/lib",
+  "search.exclude": {
+    "**/.venv": true,
+    "**/node_modules": true,
+    "**/target": true,
+    ".worktrees": true,
+    "artifacts/verification": true
+  }
+}

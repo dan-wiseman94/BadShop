@@ -1643,3 +1643,46 @@ def test_collection_status_is_user_only_and_reports_configuration_without_secret
         assert error.value.code == rpc.FORBIDDEN
 
     run(body)
+
+
+def test_providers_save_clears_keychain_credential_when_destination_changes(env, monkeypatch):
+    import keyring
+
+    stored: dict[str, str] = {}
+    monkeypatch.setattr(keyring, "set_password", lambda svc, ref, val: stored.__setitem__(f"{svc}:{ref}", val))
+    monkeypatch.setattr(keyring, "get_password", lambda svc, ref: stored.get(f"{svc}:{ref}"))
+    monkeypatch.setattr(
+        keyring,
+        "delete_password",
+        lambda svc, ref: stored.pop(f"{svc}:{ref}", None),
+    )
+
+    async def body(app):
+        user = Client(app)
+        created = await user.call(
+            "providers.save",
+            profile={
+                "kind": "openai_compatible",
+                "label": "Endpoint One",
+                "model": "custom/vision",
+                "api_base": "https://one.example.com/v1",
+            },
+            api_key="sk-secret-one-1234567890",
+        )
+        assert created["api_key_ref"]
+        assert stored
+        # Update api_base while omitting api_key_ref from the payload: old credential must be cleared.
+        updated = await user.call(
+            "providers.save",
+            profile={
+                "id": created["id"],
+                "kind": "openai_compatible",
+                "label": "Endpoint Two",
+                "model": "custom/vision",
+                "api_base": "https://two.example.com/v1",
+            },
+        )
+        assert updated["api_key_ref"] is None
+        assert stored == {}
+
+    run(body)

@@ -18,16 +18,19 @@ jobs:
         run: |
           mkdir -p ../artifacts/verification/mutation
           report=../artifacts/verification/mutation
-          uv run --locked --group mutation mutmut run --max-children 2 2>&1 | tee "$report/run.log"
-          uv run --locked --group mutation mutmut results --all true > "$report/results.txt"
-          uv run --locked --group mutation mutmut export-cicd-stats
-          cp mutants/mutmut-cicd-stats.json "$report/summary.json"
-          {
-            echo '### Core mutation results'
-            echo '```json'
-            cat "$report/summary.json"
-            printf '\n```\n'
-          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          uv run --locked --group mutation mutmut run --max-children 2 2>&1 | tee "$report/run.log" || status=$?
+          uv run --locked --group mutation mutmut results --all true > "$report/results.txt" || true
+          if uv run --locked --group mutation mutmut export-cicd-stats; then
+            cp mutants/mutmut-cicd-stats.json "$report/summary.json"
+            {
+              echo '### Core mutation results'
+              echo '```json'
+              cat "$report/summary.json"
+              printf '\n```\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
         shell: bash
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()

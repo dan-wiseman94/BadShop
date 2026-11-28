@@ -388,17 +388,21 @@ export function Chat({
         </details>}
 
         <div className="attachments">
-          {attachments.map((id) => (
-            <div key={id}>
-              <ArtifactThumb id={id} />
-              <button
-                title="Remove attachment"
-                onClick={() => onAttachments(attachments.filter((a) => a !== id))}
-              >
-                <X size={12} />
-              </button>
-            </div>
-          ))}
+          {attachments.map((id) => {
+            const label = session?.artifacts?.[id]?.label ?? id.slice(0, 8);
+            return (
+              <div key={id}>
+                <ArtifactThumb id={id} />
+                <button
+                  title="Remove attachment"
+                  aria-label={`Remove attachment ${label}`}
+                  onClick={() => onAttachments(attachments.filter((a) => a !== id))}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            );
+          })}
         </div>
         <textarea
           aria-label="Message your agent"
@@ -487,8 +491,8 @@ const ChatMarkdown = memo(function ChatMarkdown({ text }: { text: string }) {
             target="_blank"
             rel="noopener noreferrer"
             onClick={(event) => {
-              if (href && /^https?:\/\//.test(href)) {
-                event.preventDefault();
+              event.preventDefault();
+              if (href && /^https?:\/\//i.test(href)) {
                 run(() => openLink(href));
               }
             }}

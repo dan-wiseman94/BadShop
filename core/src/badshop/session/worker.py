@@ -218,7 +218,11 @@ class WorkerExecutor:
         def transfer():
             try:
                 if send is not None:
-                    connection.send(send)
+                    raw_send = ForkingPickler.dumps(send)
+                    if len(raw_send) > MAX_IPC_BYTES:
+                        raise EngineError("the tool inputs exceed the worker transfer limit",
+                                          hint="use smaller or fewer images in one step")
+                    connection.send_bytes(raw_send)
                 while not stopped.is_set():
                     if not connection.poll(self.poll_s):
                         continue

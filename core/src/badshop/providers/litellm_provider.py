@@ -21,6 +21,18 @@ from badshop.agent.provider import Provider, ProviderError, Reply, ToolCallReque
 from badshop.diagnostics import register_secret
 
 
+def _ensure_loopback_no_proxy() -> None:
+    """Ensure HTTP_PROXY/ALL_PROXY never route loopback provider calls off-host."""
+    required = ("127.0.0.1", "localhost", "::1")
+    for var in ("NO_PROXY", "no_proxy"):
+        existing = [item.strip() for item in os.environ.get(var, "").split(",") if item.strip()]
+        if existing == ["*"]:
+            continue
+        missing = [host for host in required if host not in existing]
+        if missing:
+            os.environ[var] = ",".join([*existing, *missing])
+
+
 async def close_clients() -> None:
     """Close SDK connection pools at application shutdown, without importing it."""
     sdk = sys.modules.get("litellm")
@@ -170,8 +182,9 @@ def _json_reply(text: str) -> Reply:
 class LiteLLMProvider(Provider):
     def __init__(self, model: str, *, api_base: str | None = None, api_key: str | None = None,
                  actor: str = "agent:litellm", capability_overrides: dict[str, bool] | None = None,
-                 timeout_s: float = 120):
+                 timeout_s: float = 120, trust_env: bool = True):
         self.model, self.api_base, self._api_key = model, api_base, api_key
+        self.trust_env = trust_env
         if api_key:
             register_secret(api_key)
         self.warnings: list[str] = []
@@ -240,6 +253,8 @@ class LiteLLMProvider(Provider):
         try:
             # This also bounds a provider that keeps trickling chunks forever.
             async with asyncio.timeout(self.timeout_s):
+                if not self.trust_env:
+                    _ensure_loopback_no_proxy()
                 stream = await sdk.acompletion(**kwargs)
                 chunks = []
                 seen_calls: set[int] = set()

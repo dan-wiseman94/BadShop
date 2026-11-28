@@ -79,6 +79,6 @@ jobs:
             Source: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
             Build and platform verification: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
 
-            Select Nightly in Settings Ã¢â€ â€™ Updates to receive signed nightly updates. Stable users are never offered nightlies.
+            Select Nightly in Settings → Updates to receive signed nightly updates. Stable users are never offered nightlies.
             This replaces an existing installation and shares its settings. Back up projects before testing.
             OS code signing/notarization is not provided. SHA256SUMS and GitHub provenance cover the attached downloads.

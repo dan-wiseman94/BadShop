@@ -1,7 +1,6 @@
-import type { Ref } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Button } from "./Button";
 import { ThemeIcon } from "./ThemeIcon";
-import { useEffect, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   Check,
@@ -24,7 +23,7 @@ import { RecipeStudio } from "./RecipeStudio";
 import { ErrorNotice } from "./ErrorNotice";
 import type { Tool, Step, Params } from "../types";
 import { searchTools } from "../toolPresentation";
-export function parameterSummary(params: Params) {
+function parameterSummary(params: Params) {
   return Object.entries(params)
     .filter(([, v]) => v !== null && v !== false)
     .map(
@@ -424,12 +423,15 @@ export function Timeline({ onViewImage, onEditQuickIdea, draftGuard, beforeSelec
                       : "Session artifact"}
                   </span>
                   {artifact?.source?.creator && <span>{artifact.source.creator}</span>}
-                  {(artifact?.source?.page || artifact?.source?.url) && (
-                    <Button
-                      onClick={() => run(() => openLink(artifact.source!.page ?? artifact.source!.url!))}
-                      label="View source"
-                    />
-                  )}
+                  {(() => {
+                    const sourceUrl = artifact?.source?.page || artifact?.source?.url;
+                    return sourceUrl && /^https?:\/\//i.test(sourceUrl) ? (
+                      <Button
+                        onClick={() => run(() => openLink(sourceUrl))}
+                        label="View source"
+                      />
+                    ) : null;
+                  })()}
                 </div>
               </div>
             );

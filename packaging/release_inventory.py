@@ -16,6 +16,18 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTICE = re.compile(r"^(?:licen[cs]e|copying|copyright|notice|authors)(?:$|[._-])", re.IGNORECASE)
+BUNDLED_GPL = re.compile(
+    r"License\s*:\s*GPLv[23]\b|binary wheels:\s*GPLv[23]\b|GNU Affero General Public License",
+    re.IGNORECASE,
+)
+VENDORED_FRONTEND = (
+    ("generic", "nes.css-buttons", "2.3.0", "MIT", [ROOT / "app/src/vendor/nes-LICENSE.txt"],
+     "vendored frontend stylesheet (app/src/vendor/nes-buttons.css)"),
+    ("generic", "aqua-button", "2026-11-15", "MIT", [ROOT / "app/src/vendor/aqua-LICENSE.txt"],
+     "vendored frontend stylesheet (app/src/vendor/aqua-button.css)"),
+    ("generic", "press-start-2p", "1.0", "OFL-1.1", [ROOT / "app/public/fonts/PressStart2P-OFL.txt"],
+     "bundled Arcade interface font (app/public/fonts/PressStart2P-Regular.ttf)"),
+)
 
 
 def command(*args):
@@ -54,16 +66,24 @@ def build(destination):
         # Hashes avoid filenames derived from arbitrary upstream package labels.
         folder = destination / "notices" / hashlib.sha256(purl.encode()).hexdigest()[:20]
         notices = []
+        bundled_copyleft = False
         for path in sorted(set(paths), key=str):
             raw = path.read_bytes()
             if len(raw) > 8 * 2**20:
                 raise ValueError(f"unexpectedly large license notice: {name}")
+            if ecosystem == "pypi" and name.lower() != "pyinstaller":
+                text = raw.decode("utf-8", errors="ignore")
+                if BUNDLED_GPL.search(text) and "GCC Runtime Library Exception" not in text:
+                    bundled_copyleft = True
             digest = hashlib.sha256(raw).hexdigest()
             target = folder / (digest + ".txt")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw)
             notices.append({"file": target.relative_to(destination).as_posix(), "sha256": digest,
                             "upstream_filename": path.name})
+        if bundled_copyleft and not (supplement and supplement.get("review_required")):
+            reviews.append({"package": purl,
+                            "reason": "Bundled native wheel notice declares GPL/AGPL terms; review binary redistribution obligations."})
         component = {"type": "library", "name": name, "version": version, "purl": purl,
                      "bom-ref": purl, "properties": [{"name": "badshop:inventory-scope", "value": scope},
                         {"name": "badshop:license-notices", "value": json.dumps(notices)}]}
@@ -87,6 +107,11 @@ def build(destination):
             for version, path in zip(package["versions"], package["paths"], strict=True):
                 add("npm", package["name"], version, license_name, package_notices(Path(path)),
                     "production JavaScript dependency graph")
+    for ecosystem, name, version, license_name, vendor_paths, scope in VENDORED_FRONTEND:
+        missing_vendor = [str(p) for p in vendor_paths if not p.is_file()]
+        if missing_vendor:
+            raise ValueError(f"missing vendored frontend notice: {missing_vendor}")
+        add(ecosystem, name, version, license_name, vendor_paths, scope)
     metadata = command("cargo", "metadata", "--locked", "--format-version", "1",
                        "--manifest-path", "app/src-tauri/Cargo.toml")
     for package in metadata["packages"]:

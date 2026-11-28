@@ -1,7 +1,10 @@
 """Provider profiles on disk; credentials live in the OS keychain or the environment."""
 
+import ipaddress
 import json
 import os
+import re
+import socket
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -34,6 +37,8 @@ class Profile(BaseModel):
 
     @model_validator(mode="after")
     def provider_kind(self):
+        if self.model and (self.model.startswith("-") or re.search(r"[\x00-\x1f\x7f]", self.model)):
+            raise ValueError("model name must not start with '-' or contain control characters")
         if self.kind == "cli":
             if not self.cli:
                 raise ValueError("CLI profiles require a CLI name")
@@ -67,9 +72,23 @@ class Profile(BaseModel):
         return value.rstrip("/")
 
 
+def is_loopback_host(host: str | None) -> bool:
+    if not host:
+        return False
+    if host in ("127.0.0.1", "::1"):
+        return True
+    if host.lower() != "localhost":
+        return False
+    try:
+        resolved = socket.getaddrinfo(host, None, 0, socket.SOCK_STREAM)
+    except OSError:
+        return False
+    return bool(resolved) and all(ipaddress.ip_address(sockaddr[0]).is_loopback for *_, sockaddr in resolved)
+
+
 def require_secure_transport(profile: Profile) -> None:
     url = urlsplit(profile.api_base or "")
-    if (url.scheme == "http" and url.hostname not in ("localhost", "127.0.0.1", "::1")
+    if (url.scheme == "http" and not is_loopback_host(url.hostname)
             and not profile.allow_insecure_http):
         raise EngineError("this provider would send images, prompts and credentials over unencrypted HTTP",
                           hint="use HTTPS, or explicitly allow unencrypted HTTP in this provider's settings")

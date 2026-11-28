@@ -13,10 +13,10 @@ import tempfile
 import time
 from pathlib import Path
 
+import cv2
+import numpy as np
 import psutil
-import av
 from PIL import Image
-from pillow_heif import register_heif_opener
 from websockets.asyncio.client import connect
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -211,9 +211,8 @@ async def smoke(executable: Path, crash: bool = False, keychain: bool = False,
                         observer.cancel()
                         await asyncio.gather(observer, return_exceptions=True)
                 assert step['status'] == 'done', step
-                register_heif_opener()
                 phone_path = Path(folder) / 'phone.heic'
-                Image.new('RGB', (64, 32), (30, 140, 220)).save(phone_path, format='HEIF', quality=-1)
+                shutil.copyfile(ROOT / 'core/tests/fixtures/phone_sample.heic', phone_path)
                 phone = await rpc('artifacts.import', path=str(phone_path))
                 assert phone['original']['format'] == 'HEIF'
                 phone_frame = await rpc('artifacts.frame', id=phone['original']['id'], frame=0)
@@ -234,14 +233,13 @@ async def smoke(executable: Path, crash: bool = False, keychain: bool = False,
                     red, green, blue = decoded.getpixel((10, 10))[:3]
                     assert red < 10 and green < 10 and blue > 240
                 video_path = Path(folder) / 'clip.mp4'
-                with av.open(str(video_path), 'w') as video:
-                    stream = video.add_stream('mpeg4', rate=3)
-                    stream.width, stream.height, stream.pix_fmt = 80, 60, 'yuv420p'
-                    for color in ('red', 'green', 'blue'):
-                        for packet in stream.encode(av.VideoFrame.from_image(Image.new('RGB', (80, 60), color))):
-                            video.mux(packet)
-                    for packet in stream.encode():
-                        video.mux(packet)
+                writer = cv2.VideoWriter(str(video_path), cv2.VideoWriter_fourcc(*'mp4v'), 3.0, (80, 60))
+                assert writer.isOpened()
+                try:
+                    for bgr in ((0, 0, 255), (0, 255, 0), (255, 0, 0)):
+                        writer.write(np.full((60, 80, 3), bgr, dtype=np.uint8))
+                finally:
+                    writer.release()
                 video_preview = await rpc('media.preview', path=str(video_path), kind='video', count=3)
                 video_path.unlink()
                 video_import = await rpc('media.import', preview_id=video_preview['id'], candidate_ids=['2'])

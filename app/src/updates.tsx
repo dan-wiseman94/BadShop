@@ -14,6 +14,7 @@ export function useUpdates(confirmInstall: () => Promise<boolean>, localOnly = f
   const [error, setError] = useState("");
   const [progress, setProgress] = useState<{ downloaded: number; total?: number } | null>(null);
   const working = useRef(false);
+  const cancelled = useRef(false);
   const check = useCallback(async () => {
     if (!native || working.current) return;
     working.current = true;
@@ -31,19 +32,21 @@ export function useUpdates(confirmInstall: () => Promise<boolean>, localOnly = f
   }, [automatic, check, localOnly]);
   const install = async () => {
     if (!info?.version || working.current) return;
-    working.current = true; setError(""); setProgress(null); setPhase("downloading");
+    working.current = true; cancelled.current = false; setError(""); setProgress(null); setPhase("downloading");
     let off: (() => void) | undefined;
     try {
       off = await listen<{ downloaded: number; total?: number }>("update-progress", e => setProgress(e.payload));
       await invoke("update_download");
+      if (cancelled.current) return;
       setPhase("confirming");
-      if (!(await confirmInstall())) return;
+      if (!(await confirmInstall()) || cancelled.current) return;
       setPhase("installing");
       await invoke("update_install");
     } catch (e) { setError(`Could not install update: ${String(e)}. You can retry.`); }
     finally { off?.(); working.current = false; setPhase("idle"); }
   };
   const cancel = async () => {
+    cancelled.current = true;
     try { await invoke("update_cancel"); }
     catch (e) { setError(`Could not cancel update: ${String(e)}`); }
   };
@@ -91,7 +94,7 @@ export function UpdateSettings({ updates: u }: { updates: ReturnType<typeof useU
 export function UpdateProgress({ updates: u }: { updates: ReturnType<typeof useUpdates> }) {
   if (u.phase !== "downloading" && u.phase !== "installing") return null;
   return <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="Updating badshop">
-    <h2>{u.phase === "downloading" ? "Downloading update…" : "Installing update…"}</h2>
+    <h2 tabIndex={u.phase === "installing" ? 0 : -1}>{u.phase === "downloading" ? "Downloading update…" : "Installing update…"}</h2>
     <progress value={u.progress?.total ? u.progress.downloaded : undefined} max={u.progress?.total || undefined} />
     <p>Keep badshop open until this finishes.</p>
     {u.phase === "downloading" && <button onClick={() => void u.cancel()}>Cancel download</button>}

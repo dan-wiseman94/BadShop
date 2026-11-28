@@ -33,6 +33,26 @@ async function snapshot() {
   return session;
 }
 
+let activeCloseGuards = 0;
+let fallbackCloseInstalled = false;
+
+/** Fallback close protection when the workspace error boundary unmounts App. */
+export function installFallbackCloseGuard() {
+  if (fallbackCloseInstalled) return;
+  fallbackCloseInstalled = true;
+  void onCloseRequested(async () => {
+    if (activeCloseGuards > 0) return true;
+    const cached = queries.getQueryData<Session>(["session.get"]);
+    if (!cached) return true;
+    if (!cached.unsaved_changes && !cached.turn_running && useUI.getState().status === "ready") {
+      return true;
+    }
+    return window.confirm(
+      `Close badshop without saving “${cached.name}”? Choose Cancel to retry the workspace first.`,
+    );
+  }).catch(() => {});
+}
+
 /** A user save baseline is distinct from the core's crash-recovery autosave. */
 export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
   const [pending, setPending] = useState<Pending | null>(null);
@@ -195,6 +215,7 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
 
   useEffect(() => {
     let disposed = false;
+    activeCloseGuards += 1;
     const listener = onCloseRequested(async () => {
       try {
         return await request({ kind: "close" });
@@ -210,6 +231,7 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
       .catch(showError);
     return () => {
       disposed = true;
+      activeCloseGuards = Math.max(0, activeCloseGuards - 1);
       void listener.then((off) => off()).catch(() => {});
       current.current?.resolve(false);
       current.current = null;

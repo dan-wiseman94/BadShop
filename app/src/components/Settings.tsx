@@ -16,7 +16,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { action, queries, run, useCoreQuery, useSession } from "../data";
+import { action, run, useCoreQuery, useSession } from "../data";
 import type { DownloadActivities } from "../data";
 import { useUI } from "../store";
 import { themes, savePreference, type Density, type Motion } from "../appearance";
@@ -442,6 +442,11 @@ function LocalVisionDownload({ onLater, onReady }: { onLater?: () => void; onRea
         Your photos stay on this computer. No account or key needed.
       </p>
       <p className="field-description">This downloads a model and its runtime once. It does not connect to a separate local model server. For a different model, add a provider in Settings → Providers.</p>
+      {missing.some((asset) => asset.name.includes("cuda") || asset.name.includes("cudart")) && (
+        <p className="field-description">
+          Optional NVIDIA GPU acceleration downloads redistributable CUDA Runtime libraries governed by the NVIDIA CUDA Toolkit EULA.
+        </p>
+      )}
       {error && <><p role="alert" className="error-text">Could not check on-device availability: {error.message}</p>
         <Button onClick={() => void refetch()} label="Check availability again" /></>}
       {assets && !supported ? (
@@ -581,6 +586,10 @@ export function Settings({ updates, initialTab, onRestore }: {
   const [detected, setDetected] = useState<CLIDetection[] | null>(null);
   const { data: profiles } = useCoreQuery("providers.list");
   const { data: settings } = useCoreQuery("settings.get");
+  const [outputDir, setOutputDir] = useState(settings?.output_dir ?? "");
+  useEffect(() => {
+    setOutputDir(settings?.output_dir ?? "");
+  }, [settings?.output_dir]);
   const { data: session } = useSession();
   const theme = useUI((s) => s.theme);
   const appearance = useUI();
@@ -823,14 +832,9 @@ export function Settings({ updates, initialTab, onRestore }: {
                   Output folder
                   <div className="folder-field">
                     <input
-                      value={settings.output_dir ?? ""}
+                      value={outputDir}
                       placeholder="badshop folder in Pictures"
-                      onChange={(e) =>
-                        queries.setQueryData(["settings.get"], {
-                          ...settings,
-                          output_dir: e.target.value || null,
-                        })
-                      }
+                      onChange={(e) => setOutputDir(e.target.value)}
                       onBlur={(e) => update({ output_dir: e.target.value || null })}
                     />
                     <button

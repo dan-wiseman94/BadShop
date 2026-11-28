@@ -8,6 +8,7 @@ server/ws.py (Task 13) connects clients and calls `dispatcher.handle`, `subscrib
 import asyncio
 import base64
 import binascii
+import contextlib
 import io
 import hmac
 import hashlib
@@ -284,6 +285,12 @@ class CoreApp:
 
     def _session_kw(self) -> dict:
         """What every session is made with; `_own` gives it its emit once it exists."""
+        if getattr(self._decoder, "_closed", False):
+            with contextlib.suppress(Exception):
+                self._decoder.close()
+            self._decoder = self._executor_factory(timeout_s=30.0, max_rss_mb=1024)
+            if hasattr(self, "library"):
+                self.library.decoder = getattr(self._decoder, "decode", None)
         return {"executor": self._executor, "output_dir": self._output_dir(), "on_change": self._changed,
                 "decoder": getattr(self._decoder, "decode", None)}
 
@@ -773,7 +780,7 @@ class CoreApp:
         if self.settings.no_remote or self._network_transition:
             from urllib.parse import urlsplit
             host = urlsplit(profile.api_base or '').hostname
-            if profile.kind != 'local' or host not in ('localhost', '127.0.0.1', '::1'):
+            if profile.kind != 'local' or not profiles.is_loopback_host(host):
                 raise EngineError('Local only requires a local provider at a loopback address')
 
     def _make_provider(self, profile: profiles.Profile):
@@ -810,9 +817,14 @@ class CoreApp:
         if profile.kind == "api" and model.startswith(PERPLEXITY_PREFIX):
             provider = PerplexityProvider
             model = model.removeprefix(PERPLEXITY_PREFIX)
+        from urllib.parse import urlsplit
+        loopback = profiles.is_loopback_host(urlsplit(profile.api_base or "").hostname)
+        extra = {} if provider is PerplexityProvider else {
+            "trust_env": not (self.settings.no_remote or loopback)
+        }
         return provider(model, api_base=profile.api_base,
                         api_key=profiles.resolve_key(profile), actor=f"agent:{profile.id}",
-                        capability_overrides=profile.capability_overrides)
+                        capability_overrides=profile.capability_overrides, **extra)
 
     # --- the agent turn -------------------------------------------------------------------------
 
@@ -1075,9 +1087,10 @@ class CoreApp:
         cancelled while it waits for the lock never starts, and then nothing changes)."""
         self._check_idle()
         replaced = False
+        retired_session: Session | None = None
 
         def guarded_replace() -> None:
-            nonlocal replaced
+            nonlocal replaced, retired_session
             self._check_idle()
             # Legacy clients omit the token. Desktop clients opt into both checks; they run after
             # any queued mutation, before loading files, swapping sessions, or cancelling approvals.
@@ -1087,6 +1100,10 @@ class CoreApp:
                 replace()
             finally:
                 replaced = self.session is not before
+                if replaced:
+                    before.emit = lambda *_a: None
+                    before.on_change = lambda: None
+                    retired_session = before
 
         self._switching += 1
         previous_incarnation = self.session.incarnation
@@ -1097,10 +1114,13 @@ class CoreApp:
             if replaced:
                 self._grants.revoke_document(previous_incarnation)
                 self._run = None
+                self._retry_session = None
                 self._cancel_approvals(note)
                 for key, provider in list(self._cli_providers.items()):
                     self._cli_providers.pop(key)
                     await self._close_cli(provider)
+                if retired_session is not None:
+                    await asyncio.to_thread(retired_session.artifacts.close)
         return self._snapshot()
 
     async def _session_new(self, actor: str, name: SessionName = "Untitled",
@@ -1825,8 +1845,10 @@ class CoreApp:
                 profiles.store_key(new_ref, api_key)
                 p = p.model_copy(update={"api_key_ref": new_ref, "api_key_env": None})
             elif (p.kind != "cli" and old and old.api_key_ref and not p.api_key_env
-                  and "api_key_ref" not in profile):
-                # Omitted keeps the existing key; explicit null clears it, e.g. when the editor changes server.
+                  and "api_key_ref" not in profile
+                  and old.kind == p.kind and old.api_base == p.api_base):
+                # Omitted keeps the existing key only when kind and server URL stay identical;
+                # changing kind/api_base clears it so a cloud secret is never sent to a new endpoint.
                 p = p.model_copy(update={"api_key_ref": old.api_key_ref})
             if p.api_key_env:
                 p = p.model_copy(update={"api_key_ref": None})
@@ -2058,7 +2080,11 @@ class CoreApp:
         if name in self._downloads:
             raise EngineError("this asset is already downloading")
         signal = threading.Event()
-        task = asyncio.create_task(asyncio.to_thread(manifest.download, name))
+        def guarded_download() -> Path:
+            from badshop.session import netpolicy
+            with assets.thread_network_guard(netpolicy.refuse_private, netpolicy.connect_public):
+                return manifest.download(name)
+        task = asyncio.create_task(asyncio.to_thread(guarded_download))
         self._downloads[name] = _Download(signal, task)
 
         def finished(done: asyncio.Task) -> None:

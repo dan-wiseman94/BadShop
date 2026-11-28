@@ -57,8 +57,14 @@ def upgrade(candidate, root, output, label, installed_app=None):
     baseline = root / 'update-baseline'
     baseline.mkdir()
     pattern = f'badshop-{label}.app.tar.gz' if sys.platform == 'darwin' else '*.AppImage'
-    subprocess.run(['gh', 'release', 'download', 'v0.4.3', '--dir', str(baseline), '--pattern', pattern],
-                   check=True, timeout=300)
+    staged_dir = os.environ.get('BADSHOP_UPDATE_BASELINE_DIR')
+    staged_matches = list(Path(staged_dir).glob(pattern)) if staged_dir and Path(staged_dir).is_dir() else []
+    if staged_matches:
+        for src in staged_matches:
+            shutil.copy2(src, baseline / src.name)
+    else:
+        subprocess.run(['gh', 'release', 'download', 'v0.4.3', '--dir', str(baseline), '--pattern', pattern],
+                       check=True, timeout=300)
     baseline_output = output / 'update-baseline'
     baseline_output.mkdir()
     if sys.platform == 'darwin':
@@ -163,6 +169,8 @@ def upgrade(candidate, root, output, label, installed_app=None):
                 if closed:
                     break
                 time.sleep(.5)
+            else:
+                raise AssertionError('Updated application did not relaunch a visible window within 30 seconds')
         reopen(project, 'upgraded-project')
         assert digest(project) == project_hash
         summary['checks'].append('candidate reopened saved project pixels without modifying saved bytes')

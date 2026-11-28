@@ -34,6 +34,7 @@ import { action, importBlob, queries, run, startCore, useCoreQuery, useSession }
 import { outputSelection, useCanvasArtifact, useUI } from "./store";
 import {
   clipboardImage,
+  clipboardText,
   copyText,
   diagnostics,
   native,
@@ -132,7 +133,7 @@ export default function App() {
   const documents = useSessionActions(beforeChangingProject);
   const { data: settings } = useCoreQuery("settings.get");
   const updates = useUpdates(() => documents.request({ kind: "close" }), settings?.no_remote ?? true);
-  const updateModalOpen = updates.phase === "downloading" || updates.phase === "installing";
+  const updateModalOpen = updates.phase === "downloading" || updates.phase === "confirming" || updates.phase === "installing";
   const [welcome, setWelcome] = useState(() => !readPreference("welcome", ""));
   // Existing users keep their workbench; first-time users begin with quick ideas.
   const [workspace, setWorkspace] = useState(() => readPreference("workspace", readPreference("welcome", "") ? "advanced" : "quick"));
@@ -363,6 +364,18 @@ export default function App() {
     document.addEventListener("pointerdown", closeOutside);
     return () => document.removeEventListener("pointerdown", closeOutside);
   }, [menu]);
+  const importSourceCard = useCallback(async (text: string) => {
+    const params = sourceCard(text);
+    if (!params) throw new Error("Invalid browser source card.");
+    const current = queries.getQueryData<Session>(["session.get"]);
+    if (!current) throw new Error("Open a project before adding a picture.");
+    const generation = useUI.getState().documentGeneration;
+    const result = await action("materials.acquire", { params, expected_revision: current.document_revision });
+    if (useUI.getState().documentGeneration === generation) {
+      setAttachments((previous) => [...new Set([...previous, result.working.id])]);
+      useUI.getState().set({ selectedArtifact: result.working.id, notice: "Picture added to Materials." });
+    }
+  }, []);
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -388,7 +401,14 @@ export default function App() {
         // WebKit does not dispatch an image paste event from a focused button/canvas.
         // Use the native clipboard there; editable controls keep their normal paste.
         event.preventDefault();
-        run(async () => { await addBlob(await clipboardImage()); });
+        run(async () => {
+          const text = await clipboardText();
+          if (text.includes('"badshop_source"')) {
+            await importSourceCard(text);
+            return;
+          }
+          await addBlob(await clipboardImage());
+        });
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
@@ -401,7 +421,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [save, documents.open, documents.pending, documents.cancel, addBlob]);
+  }, [save, documents.open, documents.pending, documents.cancel, addBlob, importSourceCard]);
   useEffect(() => {
     if (!ui.notice) return;
     const timer = setTimeout(() => useUI.getState().set({ notice: null }), 6000);
@@ -411,19 +431,11 @@ export default function App() {
     const text = event.clipboardData.getData("text/plain");
     if (text.includes('"badshop_source"')) {
       const target = event.target;
-      if (target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+      const inComposer = target instanceof HTMLElement && !!target.closest(".composer");
+      if (!inComposer && target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable)) return;
       event.preventDefault();
       event.stopPropagation();
-      run(async () => {
-        const params = sourceCard(text);
-        if (!params) throw new Error("Invalid browser source card.");
-        const current = queries.getQueryData<Session>(["session.get"]);
-        if (!current) throw new Error("Open a project before adding a picture.");
-        const generation = useUI.getState().documentGeneration;
-        const result = await action("materials.acquire", { params, expected_revision: current.document_revision });
-        if (useUI.getState().documentGeneration === generation)
-          useUI.getState().set({ selectedArtifact: result.working.id, notice: "Picture added to Materials." });
-      });
+      run(() => importSourceCard(text));
       return;
     }
     const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
@@ -454,7 +466,7 @@ export default function App() {
       });
     focusable()[0]?.focus();
     const trap = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
+      if (event.key !== "Tab" || document.querySelector("dialog:modal")) return;
       const nodes = focusable();
       const first = nodes[0];
       const last = nodes.at(-1);
@@ -673,9 +685,16 @@ export default function App() {
           <button onClick={() => setVersionsOpen(true)} disabled={ui.status !== "ready"}>Versions</button>
           <button aria-pressed={workspace === "quick" ? history : historyView} onClick={() => {
             const showing = workspace === "quick" ? history : historyView;
-            if (workspace === "quick") setHistory(!showing);
-            setHistoryView(!showing);
-            setCompactPane(showing ? "canvas" : "steps");
+            const toggle = () => {
+              if (workspace === "quick") setHistory(!showing);
+              setHistoryView(!showing);
+              setCompactPane(showing ? "canvas" : "steps");
+            };
+            if (!showing && layoutInspector) {
+              void (inspectorDraft.current?.() ?? Promise.resolve(true)).then((proceed) => {
+                if (proceed) toggle();
+              });
+            } else toggle();
           }}>History</button>
           <button
             className="studio-launch"

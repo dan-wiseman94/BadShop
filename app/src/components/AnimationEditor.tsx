@@ -43,8 +43,12 @@ export function AnimationEditor({ value, change, disabled }: {
     <button type="button" disabled={(page + 1) * 12 >= frames.length} onClick={() => setSelected((page + 1) * 12)}>Next frames</button>
     <label>Selected frame duration (ms)<input type="number" min={10} max={10000} step={10}
       value={frames[active]?.duration ?? ""} placeholder="Source timing"
-      onChange={event => update(frames.map((frame, index) => index === active
-        ? { ...frame, duration: event.target.value ? event.target.valueAsNumber : null } : frame))} /></label>
+      onChange={event => {
+        const n = event.target.valueAsNumber;
+        if (event.target.value !== "" && !Number.isFinite(n)) return;
+        update(frames.map((frame, index) => index === active
+          ? { ...frame, duration: event.target.value ? Math.trunc(n) : null } : frame));
+      }} /></label>
     <button type="button" disabled={active <= 0} onClick={() => move(-1)}>Move frame earlier</button>
     <button type="button" disabled={active >= frames.length - 1} onClick={() => move(1)}>Move frame later</button>
     <button type="button" disabled={frames.length >= 200} onClick={() => update([...frames.slice(0, active + 1), { ...frames[active] }, ...frames.slice(active + 1)])}>Duplicate frame</button>
@@ -53,8 +57,10 @@ export function AnimationEditor({ value, change, disabled }: {
     <button type="button" onClick={() => update([...frames].reverse())}>Reverse frames</button>
     <button type="button" disabled={frames.length < 3 || frames.length * 2 - 2 > 200}
       onClick={() => update([...frames, ...frames.slice(1, -1).reverse()])}>Ping-pong frames</button>
-    <label>Trim first output frame<input type="number" min={1} max={frames.length} value={start} onChange={event => setStart(event.target.valueAsNumber)} /></label>
-    <label>Trim last output frame<input type="number" min={start} max={frames.length} value={end} onChange={event => setEnd(event.target.valueAsNumber)} /></label>
+    <label>Trim first output frame<input type="number" min={1} max={frames.length} value={start}
+      onChange={event => { const n = event.target.valueAsNumber; if (Number.isFinite(n)) setStart(Math.trunc(n)); }} /></label>
+    <label>Trim last output frame<input type="number" min={start} max={frames.length} value={end}
+      onChange={event => { const n = event.target.valueAsNumber; if (Number.isFinite(n)) setEnd(Math.trunc(n)); }} /></label>
     <button type="button" disabled={!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > frames.length || end < start}
       onClick={() => { update(frames.slice(start - 1, end)); setStart(1); setEnd(end - start + 1); }}>Trim to range</button>
     <button type="button" onClick={() => { change({ ...value, frames: undefined, crop: undefined, captions: [], speed: 1, loop: undefined }); setSelected(0); setStart(1); setEnd(count); }}>Reset animation edits</button>

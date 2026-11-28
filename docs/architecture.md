@@ -7,7 +7,8 @@ the work, a Python core owns the project, and Tauri supplies the native applicat
 lifecycle. A model may choose tools and parameters; it never generates or repaints
 the image pixels. Hard edges and nearest-neighbor scaling are product rules.
 
-This guide was checked against source revision `e4103cd` (0.4.3). The
+This guide reflects the 0.7.2 architecture (schema 6 projects, SQLite recovery store v2,
+`binary-artifact-v1` WebSocket media framing, and isolated decode/tool workers). The
 [screenshot tour](screenshots/README.md#capture-notes) records its own capture
 revision. The original spec contains early proposals and should be read as design
 history where it differs. Consult the current [compatibility guide](compatibility.md)

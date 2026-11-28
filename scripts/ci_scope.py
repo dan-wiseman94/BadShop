@@ -11,7 +11,7 @@ def classify(paths: list[str], full: bool = False) -> dict:
         return dict(core=True, frontend=True, native=True, reason='Explicit full validation')
     result = dict(core=False, frontend=False, native=False)
     for path in paths:
-        if (path.endswith('.md') and path.startswith(('docs/', 'skills/'))) or path in ('AGENTS.md', 'README.md', 'LICENSE'):
+        if (path.endswith('.md') and path.startswith(('docs/', 'skills/'))) or path in ('AGENTS.md', 'README.md'):
             continue
         if path.startswith(('core/tests/', 'scripts/tests/')):
             result['core'] = True

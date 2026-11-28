@@ -43,6 +43,9 @@ pub struct Updates {
 #[tauri::command]
 pub fn update_cancel(state: State<'_, Updates>) {
     state.cancellation.cancel();
+    if let Ok(mut pending) = state.pending.try_lock() {
+        *pending = None;
+    }
 }
 
 #[derive(Serialize)]

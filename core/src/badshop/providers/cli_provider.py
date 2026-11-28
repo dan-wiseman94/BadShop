@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -303,9 +304,10 @@ class CLIProvider:
                 try:
                     (private / "auth.json").symlink_to(source)
                 except OSError:
-                    # Windows may prohibit symlinks without Developer Mode. A hard link also
-                    # preserves the existing login without copying or overwriting credentials.
-                    os.link(source, private / "auth.json")
+                    # Windows may prohibit symlinks without Developer Mode. Copy into the
+                    # 0o700 temporary folder rather than hard-linking the mutable user file.
+                    shutil.copyfile(source, private / "auth.json")
+                    (private / "auth.json").chmod(0o600)
             self.env["CODEX_HOME"] = str(private)
             # Built-in apply_patch is independently controlled by model metadata, not shell_tool.
             # Read the bundled, offline catalog and remove pixel/file bypass tools for every model.
@@ -354,7 +356,8 @@ class CLIProvider:
                 try:
                     target.symlink_to(source.resolve())
                 except OSError:
-                    os.link(source, target)
+                    shutil.copyfile(source, target)
+                    target.chmod(0o600)
         self.env["GEMINI_CLI_HOME"] = str(self.cwd)
         self.env["GEMINI_SYSTEM_MD"] = str(self._write("system.md", SYSTEM_PROMPT))
         # An explicit empty policy directory replaces ordinary user policy files,
@@ -446,8 +449,9 @@ class CLIProvider:
                     continue
                 normalized = parse_event(self.cli, event)
                 kind = normalized["kind"]
-                if normalized.get("session_id"):
-                    self.session_id = normalized["session_id"]
+                sid = normalized.get("session_id")
+                if isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", sid):
+                    self.session_id = sid
                 if kind == "session":
                     continue
                 if kind == "error":

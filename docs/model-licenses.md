@@ -16,6 +16,10 @@ Reviewed against upstream sources on 2026-10-31:
 | birefnet-general | [BiRefNet MIT license](https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE); [official model card](https://huggingface.co/ZhengPeng7/BiRefNet) also declares MIT | Explicit general epoch-244 ONNX conversion, pinned MD5 and size |
 | YuNet | [OpenCV Zoo model license](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | Pinned detector file and SHA-256 |
 | Anton, Comic Neue | [Google Fonts Anton](https://github.com/google/fonts/tree/main/ofl/anton), [Comic Neue](https://github.com/google/fonts/tree/main/ofl/comicneue), SIL OFL 1.1 | Pinned font files and SHA-256 |
+| Press Start 2P | [Google Fonts Press Start 2P](https://github.com/google/fonts/tree/main/ofl/pressstart2p), SIL OFL 1.1 | Bundled UI font (`app/public/fonts/PressStart2P-OFL.txt`); not used to render artwork |
+| Qwen3.5-0.8B-Q4_K_M & mmproj | [Qwen3.5-0.8B Apache-2.0 license](https://huggingface.co/Qwen/Qwen3.5-0.8B); [GGUF conversions](https://huggingface.co/bartowski/Qwen_Qwen3.5-0.8B-GGUF) | Optional On-device AI download (`local-vision`), pinned size and SHA-256; selects deterministic tool parameters only |
+| llama.cpp runtime (`b12189`) | [ggml-org/llama.cpp MIT license](https://github.com/ggml-org/llama.cpp/blob/master/LICENSE) | Optional On-device AI runtime archive in `vision_packages.py`, pinned size and SHA-256 |
+| NVIDIA CUDA 12.8 runtime (`cudart`, Linux x64 optional) | [NVIDIA CUDA Toolkit EULA](https://docs.nvidia.com/cuda/eula/index.html) (proprietary redistributable runtime libraries) | Optional user-initiated Linux GPU runtime download (`local-vision-gpu`), never bundled in installers |
 | Twemoji graphics | [CC-BY 4.0 artwork license](https://github.com/jdecked/twemoji/blob/main/LICENSE-GRAPHICS) | Per-image attribution in source metadata |
 
 `bria-rmbg` is not offered. Model licensing is separate from the MIT license of rembg itself.

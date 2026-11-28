@@ -101,7 +101,6 @@ def main():
     track(tag)
     OUT.mkdir(parents=True, exist_ok=True)
     candidate = ROOT / 'candidate-download'
-    candidate.mkdir()
     patterns = {
         'windows-x64': ['*x64-setup.exe*'],
         'macos-arm64': ['*aarch64.dmg', '*macos-arm64.app.tar.gz*'],
@@ -109,8 +108,10 @@ def main():
         'linux-x64': ['*.AppImage*', '*.deb*', '*.flatpak'],
     }[label]
     patterns += ['SHA256SUMS', 'release-candidate.json', 'latest.json', f'badshop-{label}.*.json']
-    run('gh', 'release', 'download', tag, '--dir', candidate,
-        *[arg for pattern in patterns for arg in ('--pattern', pattern)])
+    if not (candidate / 'SHA256SUMS').is_file():
+        candidate.mkdir(exist_ok=True)
+        run('gh', 'release', 'download', tag, '--dir', candidate,
+            *[arg for pattern in patterns for arg in ('--pattern', pattern)])
     expected = dict(line.split('  ', 1)[::-1] for line in (candidate / 'SHA256SUMS').read_text().splitlines())
     measured = {}
     for path in candidate.iterdir():
