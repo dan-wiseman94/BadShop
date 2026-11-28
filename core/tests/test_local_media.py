@@ -169,16 +169,20 @@ def test_real_pdf_page_and_region(tmp_path, monkeypatch):
 
 
 def test_real_video_frames(tmp_path, monkeypatch):
+    from pathlib import Path
     import cv2
     import numpy as np
     source = tmp_path / "clip.mp4"
     writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"mp4v"), 3.0, (80, 60))
-    assert writer.isOpened()
-    try:
-        for bgr in ((0, 0, 255), (0, 255, 0), (255, 0, 0)):
-            writer.write(np.full((60, 80, 3), bgr, dtype=np.uint8))
-    finally:
+    if writer.isOpened():
+        try:
+            for bgr in ((0, 0, 255), (0, 255, 0), (255, 0, 0)):
+                writer.write(np.full((60, 80, 3), bgr, dtype=np.uint8))
+        finally:
+            writer.release()
+    else:
         writer.release()
+        shutil.copyfile(Path(__file__).resolve().parent / "fixtures/clip_sample.mp4", source)
     monkeypatch.setattr(shutil, "which", lambda _: None)
     media = MediaSources(tmp_path / "cache")
     preview = media.preview(str(source), "video", count=3)
