@@ -27,6 +27,7 @@ def test_disposable_inspector_view_and_cleanup(tmp_path):
         args=[str(script), "--scratch-parent", str(scratch)],
         env={**os.environ, "BADSHOP_CONFIG_DIR": str(user_config)},
     )
+    baseline = {p.pid for p in psutil.Process().children(recursive=True)}
     children = []
 
     async def body():
@@ -46,7 +47,10 @@ def test_disposable_inspector_view_and_cleanup(tmp_path):
                         assert image.size == (64, 64)
                         assert image.convert("RGB").getpixel((0, 0)) == (255, 0, 255)
                     assert list(scratch.glob("badshop-inspector-*/data"))
-                    children.extend(psutil.Process().children(recursive=True))
+                    children.extend(
+                        p for p in psutil.Process().children(recursive=True) if p.pid not in baseline
+                    )
+                    assert children
     asyncio.run(body())
     assert sentinel.read_bytes() == original
     assert not list(scratch.iterdir())
