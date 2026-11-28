@@ -15,7 +15,7 @@ from functools import cached_property
 from pathlib import Path, PurePath
 
 from PIL import Image, UnidentifiedImageError
-from pillow_heif import register_heif_opener
+from pi_heif import register_heif_opener
 
 from badshop.engine.common import fit, has_alpha, load_image, to_rgb
 from badshop.engine.errors import EngineError
@@ -228,6 +228,27 @@ class ArtifactStore:
         meta = self.meta[id].model_copy(update={'id': identity, 'produced_by': produced_by,
             'invocation_id': invocation_id, 'output_key': output_key, 'legacy_identity': False})
         self.meta[identity], self._data[identity] = meta, self._data[id]
+        return meta
+
+    def add_verified_use(self, template: ArtifactMeta, path: Path, *, identity: str, label: str,
+                         produced_by: str | None = None, source: Source | None = None,
+                         original_id: str | None = None, invocation_id: str | None = None,
+                         output_key: str | None = None, input_ids: tuple[str, ...] = (),
+                         legacy_identity: bool = False) -> ArtifactMeta:
+        """Register another logical use of an already decoded and hash-verified blob."""
+        if identity in self.meta:
+            if self.meta[identity].blob_id != template.blob_id:
+                raise EngineError('artifact use cannot change its immutable bytes')
+            return self.meta[identity]
+        meta = ArtifactMeta(
+            id=identity, blob_id=template.blob_id, invocation_id=invocation_id, output_key=output_key,
+            inputs=input_ids, legacy_identity=legacy_identity, label=label,
+            width=template.width, height=template.height, format=template.format,
+            mime=template.mime, frames=template.frames, produced_by=produced_by,
+            source=source, original_id=original_id,
+        )
+        self._data[identity] = path
+        self.meta[identity] = meta
         return meta
 
     def size(self, id: str) -> int:

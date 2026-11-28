@@ -66,7 +66,7 @@ export function normalizeSchema(raw: RJSFSchema): RJSFSchema {
   return schema;
 }
 function FrameSequenceField() { return null; } // Edited by the visual AnimationEditor.
-export function schemaUI(schema: RJSFSchema): UiSchema {
+function schemaUI(schema: RJSFSchema): UiSchema {
   const ui: UiSchema = {};
   if (schema.format === "badshop-image") ui["ui:widget"] = "ImagePicker";
   if (schema.format === "color") ui["ui:widget"] = "ColorPicker";
@@ -84,23 +84,30 @@ export function schemaUI(schema: RJSFSchema): UiSchema {
   if (typeof schema.items === "object" && !Array.isArray(schema.items)) ui.items = schemaUI(schema.items);
   return ui;
 }
+let sharedColorCtx: CanvasRenderingContext2D | null | undefined;
+function getColorContext(): CanvasRenderingContext2D | null {
+  if (sharedColorCtx === undefined) {
+    sharedColorCtx = typeof CanvasRenderingContext2D !== "undefined"
+      ? document.createElement("canvas").getContext("2d")
+      : null;
+  }
+  return sharedColorCtx;
+}
 function ColorPicker({ id, value, onChange, disabled }: WidgetProps) {
   const str = String(value ?? "#ffffff");
   let swatch = /^#[\da-f]{6}$/i.test(str) ? str : "#ffffff";
-  if (typeof CanvasRenderingContext2D !== "undefined") {
-    const ctx = document.createElement("canvas").getContext("2d");
-    if (ctx) {
-      ctx.fillStyle = "#ffffff";
-      ctx.fillStyle = str;
-      const normalized = ctx.fillStyle;
-      if (/^#[\da-f]{6}$/i.test(normalized)) swatch = normalized;
-      else {
-        const channels = normalized.match(/[\d.]+/g)?.slice(0, 3);
-        if (channels?.length === 3)
-          swatch =
-            "#" +
-            channels.map((channel) => Math.round(Number(channel)).toString(16).padStart(2, "0")).join("");
-      }
+  const ctx = getColorContext();
+  if (ctx) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = str;
+    const normalized = ctx.fillStyle;
+    if (/^#[\da-f]{6}$/i.test(normalized)) swatch = normalized;
+    else {
+      const channels = normalized.match(/[\d.]+/g)?.slice(0, 3);
+      if (channels?.length === 3)
+        swatch =
+          "#" +
+          channels.map((channel) => Math.round(Number(channel)).toString(16).padStart(2, "0")).join("");
     }
   }
   return (
@@ -117,14 +124,22 @@ function ColorPicker({ id, value, onChange, disabled }: WidgetProps) {
   );
 }
 function Seed({ id, value, onChange, disabled }: WidgetProps) {
+  const numeric = typeof value === "number" && Number.isFinite(value) ? value : value === undefined || value === null || value === "" ? "" : Number(value);
   return (
     <div className="color-picker">
       <input
         id={id}
         type="number"
-        value={Number(value ?? 1)}
+        value={numeric === "" || !Number.isFinite(numeric) ? "" : numeric}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.valueAsNumber)}
+        onChange={(e) => {
+          if (e.target.value === "") {
+            onChange(undefined);
+            return;
+          }
+          const next = e.target.valueAsNumber;
+          if (Number.isFinite(next)) onChange(next);
+        }}
       />
       <button
         type="button"
@@ -148,7 +163,7 @@ function cleanParams(params: Params = {}) {
   );
 }
 /** Refresh unchanged fields after replay; retain draft edits and identify real conflicts. */
-export function mergeParameterDraft(draft: Params, baseline: Params, current: Params) {
+function mergeParameterDraft(draft: Params, baseline: Params, current: Params) {
   const data: Params = {};
   const conflicts: string[] = [];
   const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -161,7 +176,7 @@ export function mergeParameterDraft(draft: Params, baseline: Params, current: Pa
   }
   return { data, conflicts };
 }
-export function Coordinates(props: FieldProps) {
+function Coordinates(props: FieldProps) {
   const { schema, formData, onChange, disabled, fieldPathId } = props;
   const context = props.registry?.formContext as ToolFormContext | undefined;
   const targetImage = context?.coordinateImageId;
@@ -199,10 +214,12 @@ export function Coordinates(props: FieldProps) {
               id={`${fieldPathId.$id}${DEFAULT_ID_SEPARATOR}${i}`}
               aria-label={`${title} ${label}`}
               disabled={disabled}
-              value={value[i] ?? ""}
+              value={Number.isFinite(value[i]) ? value[i] : ""}
               onChange={(e) => {
-                const next = labels.map((_, j) => value[j] ?? 0);
-                next[i] = e.target.valueAsNumber;
+                const n = e.target.valueAsNumber;
+                if (!Number.isFinite(n)) return;
+                const next = labels.map((_, j) => (Number.isFinite(value[j]) ? value[j] : 0));
+                next[i] = n;
                 change(next);
               }}
             />

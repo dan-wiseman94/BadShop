@@ -90,7 +90,7 @@ test("bundled PDF preview imports the selected page region and persists its byte
 test("one file input routes pictures and clips and cancelling pending pages retains imports", async ({ page, emptyCore }) => {
   const video = path.join(emptyCore.folder, "clip.mp4");
   const pdf = path.join(emptyCore.folder, "page.pdf");
-  execFileSync(python, ["-c", "import av,sys\nfrom PIL import Image\nwith av.open(sys.argv[1],'w') as out:\n s=out.add_stream('mpeg4',rate=3)\n s.width,s.height,s.pix_fmt=80,60,'yuv420p'\n for color in ('red','green','blue'):\n  for p in s.encode(av.VideoFrame.from_image(Image.new('RGB',(80,60),color))): out.mux(p)\n for p in s.encode(): out.mux(p)\nImage.new('RGB',(80,60),'blue').save(sys.argv[2],format='PDF')", video, pdf]);
+  execFileSync(python, ["-c", "import cv2, numpy as np, sys\nfrom PIL import Image\nw = cv2.VideoWriter(sys.argv[1], cv2.VideoWriter_fourcc(*'mp4v'), 3.0, (80, 60))\nassert w.isOpened()\nfor bgr in ((0, 0, 255), (0, 255, 0), (255, 0, 0)):\n w.write(np.full((60, 80, 3), bgr, dtype=np.uint8))\nw.release()\nImage.new('RGB', (80, 60), 'blue').save(sys.argv[2], format='PDF')", video, pdf]);
   await page.goto(`/?core_port=${emptyCore.port}&core_token=${emptyCore.token}`);
   await page.getByRole("button", { name: "Edit a photo without AI" }).click();
   await page.getByRole("region", { name: "Image viewer" }).getByRole("button", { name: "Add images", exact: true }).click();

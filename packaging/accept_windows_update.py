@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -30,8 +31,14 @@ def upgrade(executable, candidate, root, output, fixture):
     expected_installer = digest(candidate_installer)
     baseline = root / 'baseline'
     baseline.mkdir()
-    subprocess.run(['gh', 'release', 'download', 'v0.4.3', '--pattern', '*x64-setup.exe',
-                    '--dir', str(baseline)], check=True, timeout=300)
+    staged_dir = os.environ.get('BADSHOP_UPDATE_BASELINE_DIR')
+    staged_matches = list(Path(staged_dir).glob('*x64-setup.exe')) if staged_dir and Path(staged_dir).is_dir() else []
+    if staged_matches:
+        for src in staged_matches:
+            shutil.copy2(src, baseline / src.name)
+    else:
+        subprocess.run(['gh', 'release', 'download', 'v0.4.3', '--pattern', '*x64-setup.exe',
+                        '--dir', str(baseline)], check=True, timeout=300)
     installer, = baseline.glob('*.exe')
     subprocess.run([str(installer), '/S', '/D=' + str(executable.parent)], check=True, timeout=180)
     old_executable = digest(executable)
@@ -135,19 +142,20 @@ def upgrade(executable, candidate, root, output, fixture):
             # Close only the updater-launched instance from this temporary install.
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
-                matches = []
+                closed = False
                 for process in psutil.process_iter(['exe']):
                     with contextlib.suppress(psutil.Error):
                         if process.info['exe'] and Path(process.info['exe']).resolve() == executable.resolve():
-                            matches.append(process)
-                if matches:
-                    for process in matches:
-                        window = visible_window(process.pid)
-                        if window:
-                            normal_close(process.pid, window)
-                            process.wait(timeout=30)
+                            window = visible_window(process.pid)
+                            if window:
+                                normal_close(process.pid, window)
+                                process.wait(timeout=30)
+                                closed = True
+                if closed:
                     break
                 time.sleep(.5)
+            else:
+                raise AssertionError('Updated Windows application did not relaunch a visible window within 30 seconds')
         assert digest(project) == project_bytes, 'Update changed the saved project bytes'
         reopen(project, 'upgraded-project')
         summary['project_sha256_after'] = digest(project)

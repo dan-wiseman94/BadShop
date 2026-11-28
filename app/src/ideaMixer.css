@@ -5,5 +5,5 @@
 .collection-status { margin: 12px 0; font-size: 0.9231rem; }
 .collection-status summary { cursor: pointer; }
 .collection-status table { width: 100%; text-align: left; border-collapse: collapse; }
-.collection-status th, .collection-status td { padding: 6px 8px; vertical-align: top; border-bottom: 1px solid var(--border); }
+.collection-status th, .collection-status td { padding: 6px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }
 .collection-status code { overflow-wrap: anywhere; }

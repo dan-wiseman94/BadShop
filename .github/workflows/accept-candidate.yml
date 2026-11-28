@@ -14,10 +14,34 @@ on:
 permissions:
   contents: read
 jobs:
-  candidate:
+  download:
     permissions:
       # GitHub exposes private drafts only to a token with release write access.
+      # Stage assets in a minimal download-only job so GUI test runners run with contents: read.
       contents: write
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Stage candidate draft and v0.4.3 upgrade baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        shell: bash
+        run: |
+          mkdir -p staged/candidate staged/baseline
+          gh release download "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --dir staged/candidate
+          gh release download v0.4.3 --repo "$GITHUB_REPOSITORY" --dir staged/baseline \
+            --pattern '*x64-setup.exe' --pattern '*.AppImage' --pattern 'badshop-macos-*.app.tar.gz'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: staged-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: staged/
+          retention-days: 1
+          if-no-files-found: error
+  candidate:
+    needs: download
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +50,29 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: staged-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: staged-inputs
+      - name: Populate candidate-download for target platform
+        env:
+          CANDIDATE_LABEL: ${{ matrix.label }}
+        shell: python
+        run: |
+          import fnmatch, os, shutil
+          from pathlib import Path
+          label = os.environ["CANDIDATE_LABEL"]
+          patterns = {
+              "windows-x64": ["*x64-setup.exe*"],
+              "macos-arm64": ["*aarch64.dmg", "*macos-arm64.app.tar.gz*"],
+              "macos-x64": ["*x64.dmg", "*macos-x64.app.tar.gz*"],
+              "linux-x64": ["*.AppImage*", "*.deb*", "*.flatpak"],
+          }[label] + ["SHA256SUMS", "release-candidate.json", "latest.json", f"badshop-{label}.*.json"]
+          dest = Path("candidate-download")
+          dest.mkdir(parents=True, exist_ok=True)
+          for src in Path("staged-inputs/candidate").iterdir():
+              if any(fnmatch.fnmatch(src.name, pat) for pat in patterns):
+                  shutil.copy2(src, dest / src.name)
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - if: runner.os == 'Linux'
         run: |
@@ -43,11 +90,11 @@ jobs:
           echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
       - run: uv sync --project core --locked
       - run: uv run --project core --with playwright==1.58.0 playwright install chromium
-      - name: Download and inspect exact candidate
+      - name: Inspect staged candidate
         env:
-          GH_TOKEN: ${{ github.token }}
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_LABEL: ${{ matrix.label }}
+          BADSHOP_UPDATE_BASELINE_DIR: ${{ github.workspace }}/staged-inputs/baseline
           BADSHOP_SMOKE_WEBVIEW_POLICY: '1'
           PYTHONIOENCODING: utf-8
           XDG_CURRENT_DESKTOP: GNOME

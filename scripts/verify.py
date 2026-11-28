@@ -274,7 +274,7 @@ def verify(args: argparse.Namespace) -> int:
         built = False
         if args.mode in ('quick', 'all'):
             checks.run('core-lint', [*python, '-m', 'ruff', 'check', '--config', 'core/pyproject.toml',
-                                   'core', 'scripts', 'packaging/smoke_desktop.py'], env=env)
+                                   'core', 'scripts', 'packaging'], env=env)
             checks.run('workflow-tests', [*python, '-m', 'unittest', 'discover', '-s', 'scripts/tests'], env=env)
             core_command = [*python, '-m', 'pytest', 'core/tests', '-q', '-ra', '-m',
                             'not models and not network and not live']

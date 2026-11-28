@@ -1,12 +1,11 @@
 import path from "node:path";
-import { test, expect, root, python, expectImageBytes } from "./fixtures";
-import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { test, expect, root, expectImageBytes } from "./fixtures";
+import { copyFile, readFile } from "node:fs/promises";
 import type { Session, Step } from "../src/types";
 
 test("HEIC file import displays decoded pixels and preserves original bytes across reopen", async ({ page, emptyCore }) => {
   const source = path.join(emptyCore.folder, "phone.heic");
-  execFileSync(python, ["-c", "from PIL import Image; from pillow_heif import register_heif_opener; import sys; register_heif_opener(); Image.new('RGB',(64,32),(30,140,220)).save(sys.argv[1],format='HEIF',quality=-1)", source]);
+  await copyFile(path.join(root, "core/tests/fixtures/phone_sample.heic"), source);
   await page.goto(`/?core_port=${emptyCore.port}&core_token=${emptyCore.token}`);
   await page.getByRole("button", { name: "Edit a photo without AI" }).click();
   await page.getByLabel("Import image files").setInputFiles(source);

@@ -4,7 +4,9 @@ import ctypes
 
 import pytest
 
-from badshop.session.media import MediaSources
+from PIL import Image
+
+from badshop.session.media import MediaSources, small_image
 from badshop.session import capture, project
 from badshop.server.rpc import FORBIDDEN
 from badshop.session.worker import WorkerExecutor
@@ -30,10 +32,14 @@ def test_capture_and_discard_are_user_only(env):
 
 
 @pytest.mark.skipif(os.environ.get("BADSHOP_PRIVATE_CAPTURE_TEST") != "1", reason="requires opt-in private Xvfb")
-def test_private_desktop_region_annotation_and_reopen(env, tmp_path):
-    assert os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")
+def test_private_desktop_region_annotation_and_reopen(env, tmp_path, monkeypatch):
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert os.environ.get("DISPLAY")
     xlib = ctypes.CDLL("libX11.so.6")
     xlib.XOpenDisplay.argtypes, xlib.XOpenDisplay.restype = [ctypes.c_char_p], ctypes.c_void_p
+    xlib.XDefaultScreen.argtypes, xlib.XDefaultScreen.restype = [ctypes.c_void_p], ctypes.c_int
+    xlib.XDisplayWidth.argtypes, xlib.XDisplayWidth.restype = [ctypes.c_void_p, ctypes.c_int], ctypes.c_int
+    xlib.XDisplayHeight.argtypes, xlib.XDisplayHeight.restype = [ctypes.c_void_p, ctypes.c_int], ctypes.c_int
     xlib.XDefaultRootWindow.argtypes, xlib.XDefaultRootWindow.restype = [ctypes.c_void_p], ctypes.c_ulong
     xlib.XSetWindowBackground.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
     xlib.XClearWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
@@ -41,6 +47,10 @@ def test_private_desktop_region_annotation_and_reopen(env, tmp_path):
     xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
     display = xlib.XOpenDisplay(None)
     assert display
+    screen = xlib.XDefaultScreen(display)
+    raw_size = (xlib.XDisplayWidth(display, screen), xlib.XDisplayHeight(display, screen))
+    assert raw_size[0] >= 120 and raw_size[1] >= 110
+    expected_size = small_image(Image.new("RGB", raw_size)).size
     root = xlib.XDefaultRootWindow(display)
     xlib.XSetWindowBackground(display, root, 0x123456)
     xlib.XClearWindow(display, root)
@@ -51,7 +61,7 @@ def test_private_desktop_region_annotation_and_reopen(env, tmp_path):
         before = app.session.data.model_dump()
         preview = await user.call("media.capture")
         assert app.session.data.model_dump() == before
-        assert (preview["width"], preview["height"]) == (800, 600)
+        assert (preview["width"], preview["height"]) == expected_size
         result = await user.call("media.import", preview_id=preview["id"], candidate_ids=["0"], crop=[10, 20, 110, 100])
         output = result["artifacts"][0]["id"]
         assert app.session.artifacts.image(output).getpixel((50, 40))[:3] == (18, 52, 86)

@@ -126,9 +126,15 @@ export function LayoutsPacks({ onAttach }: { onAttach: (id: string) => void }) {
       >
         <div className="studio-form">
           <InputField label="Panel border (px)" type="number" min={0} max={30} value={panelBorder}
-            disabled={disabled} onChange={event => setPanelBorder(event.target.valueAsNumber)} />
+            disabled={disabled} onChange={event => {
+              const n = event.target.valueAsNumber;
+              if (Number.isFinite(n)) setPanelBorder(Math.max(0, Math.min(30, Math.trunc(n))));
+            }} />
           <InputField label="Panel inner margin (px)" type="number" min={0} max={100} value={panelPadding}
-            disabled={disabled} onChange={event => setPanelPadding(event.target.valueAsNumber)} />
+            disabled={disabled} onChange={event => {
+              const n = event.target.valueAsNumber;
+              if (Number.isFinite(n)) setPanelPadding(Math.max(0, Math.min(100, Math.trunc(n))));
+            }} />
           <SelectField
             label="Layout template"
             value={template}
@@ -218,15 +224,17 @@ export function LayoutsPacks({ onAttach }: { onAttach: (id: string) => void }) {
                         min={0}
                         max={coordinate % 2 ? definition.height : definition.width}
                         value={(boxes ?? definition.slots.map((s) => s.box))[index][coordinate]}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const n = e.target.valueAsNumber;
+                          if (!Number.isFinite(n)) return;
                           setBoxes((previous) => {
                             const next = (previous ?? definition.slots.map((s) => s.box)).map(
                               (b) => [...b] as Box,
                             );
-                            next[index][coordinate] = Number(e.target.value);
+                            next[index][coordinate] = Math.trunc(n);
                             return next;
-                          })
-                        }
+                          });
+                        }}
                       />
                     </label>
                   ))}

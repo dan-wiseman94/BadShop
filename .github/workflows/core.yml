@@ -9,6 +9,8 @@ on:
         type: boolean
         default: false
   workflow_dispatch:
+permissions:
+  contents: read
 concurrency:
   group: core-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -34,9 +36,14 @@ jobs:
           key: test-cache-${{ hashFiles('core/uv.lock') }}
       - run: uv sync --locked  # fail if uv.lock is stale rather than resolve afresh
       - run: uv run ruff check .
-      - run: uv run ruff check --config pyproject.toml ../scripts ../packaging/smoke_desktop.py
+      - run: uv run ruff check --config pyproject.toml ../scripts ../packaging
       - run: uv run python -m unittest discover -s ../scripts/tests
       - run: uv run pytest -q
+      - name: Private Xvfb screen capture regression
+        shell: bash
+        run: |
+          command -v xvfb-run >/dev/null && command -v dbus-run-session >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb dbus-x11)
+          env -u WAYLAND_DISPLAY BADSHOP_PRIVATE_CAPTURE_TEST=1 xvfb-run -a --server-args="-screen 0 800x600x24" dbus-run-session uv run --locked pytest tests/test_screen_capture.py tests/test_capture_portal.py -q
   core-result:
     if: always()
     needs: [scope, test]

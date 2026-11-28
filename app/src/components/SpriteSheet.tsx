@@ -8,7 +8,7 @@ import { ArtifactThumb } from "./Viewer";
 
 type Margins = [number, number, number, number];
 type Gap = [number, number];
-export type SheetCell = {
+type SheetCell = {
   index: number;
   row: number;
   column: number;
@@ -19,7 +19,7 @@ export type SheetCell = {
 
 // Keep this integer-only geometry in sync with engine/sheets.py:grid_cells. Tests on both sides
 // use the same uneven-size example, including sparse cells, margins and gaps.
-export function sheetCells(
+function sheetCells(
   width: number,
   height: number,
   rows: number,

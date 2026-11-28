@@ -161,7 +161,8 @@ def save(session, path: Path, *, operation=None):
     missing = keep - session.artifacts.meta.keys()
     if missing:
         raise EngineError(f'cannot recover missing artifact {min(missing)}')
-    if len(keep) + 2 > project.MAX_MEMBERS:
+    unique_blobs = {session.artifacts.meta[aid].blob_id for aid in keep}
+    if len(unique_blobs) + 2 > project.MAX_MEMBERS or len(keep) > 100_000:
         raise EngineError('cannot save recovery: too many project members')
     payload = session.data.model_dump(mode='json', by_alias=True)
     payload['artifacts'] = {aid: meta.model_dump(mode='json') for aid, meta in session.artifacts.meta.items() if aid in keep}
@@ -358,22 +359,35 @@ def load(path: Path, **session_kw):
         if len(raw) > project.MAX_SESSION_BYTES:
             raise EngineError('recovery document is too large')
         data = project._session_data(path, raw)
-        if len(data.artifacts) + 2 > project.MAX_MEMBERS:
-            raise EngineError('recovery has too many images')
         sizes = {meta.blob_id: (path.parent / 'blobs' / meta.blob_id).stat().st_size for meta in data.artifacts.values()}
+        if len(sizes) + 2 > project.MAX_MEMBERS or len(data.artifacts) > 100_000:
+            raise EngineError('recovery has too many images')
         problem = project._size_problem(len(raw), sizes)
         if problem:
             raise EngineError(f'recovery is too large: {problem}')
         artifacts = ArtifactStore(decoder=session_kw.get('decoder'))
+        decoded_blobs = {}
         for aid, meta in data.artifacts.items():
+            cached = decoded_blobs.get(meta.blob_id)
+            if cached is not None:
+                template, blob_path = cached
+                artifacts.add_verified_use(
+                    template, blob_path, identity=aid, label=meta.label,
+                    produced_by=meta.produced_by, source=meta.source,
+                    original_id=meta.original_id, invocation_id=meta.invocation_id,
+                    output_key=meta.output_key, input_ids=meta.inputs,
+                    legacy_identity=meta.legacy_identity,
+                )
+                continue
             blob_path = path.parent / 'blobs' / meta.blob_id
             if blob_path.stat().st_size > project.MAX_MEMBER_BYTES:
                 raise EngineError('recovery image is too large')
             blob = BlobStore.read(blob_path, meta.blob_id)
-            artifacts.add(blob, meta.label, produced_by=meta.produced_by, source=meta.source,
-                          original_id=meta.original_id, identity=aid,
-                          invocation_id=meta.invocation_id, output_key=meta.output_key,
-                          input_ids=meta.inputs, legacy_identity=meta.legacy_identity)
+            first = artifacts.add(blob, meta.label, produced_by=meta.produced_by, source=meta.source,
+                                  original_id=meta.original_id, identity=aid,
+                                  invocation_id=meta.invocation_id, output_key=meta.output_key,
+                                  input_ids=meta.inputs, legacy_identity=meta.legacy_identity)
+            decoded_blobs[meta.blob_id] = (first, artifacts._data[first.id])
         return project._restore(path, data, artifacts, session_kw)
     except (sqlite3.Error, OSError, ValueError, TypeError) as error:
         raise EngineError('recovery is damaged or unreadable', hint=str(error)) from None

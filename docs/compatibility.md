@@ -12,8 +12,8 @@ with an image-generation model. Manual tools and Quick ideas work without a prov
 | On-device assistant | Optional pinned model/projector and compatible runtime download; see Settings → Assets for the actual total | Manual editing; the small assistant is intended for basic edits |
 | Automatic background removal | Optional U2-Net download, about 168 MiB | Rectangle/shape cutout with no AI |
 | BiRefNet background removal | About 928 MiB download and substantial memory; historic Linux measurement peaked near 9.3 GiB | U2-Net or manual cutout |
-| Video frames | FFmpeg/ffprobe installed and discoverable | Import a still image or GIF |
-| PDF pages | Poppler's pdftoppm installed and discoverable | Export the page to PNG/JPEG first |
+| Video frames | Bundled OpenCV/FFmpeg decoder (no external `ffmpeg` install required) | Import a still image or GIF |
+| PDF pages | Bundled PDFium renderer via `pypdfium2` (no external Poppler install required) | Export the page to PNG/JPEG first |
 | Web image discovery | Internet access; some sources also need a key | Bundled sample, imported pictures, Junk drawer, indexed folders |
 
 Settings → Assets shows progress and cancellation. “Local only” blocks remote operations;
@@ -23,10 +23,9 @@ This is a measured example, not a guarantee for every computer or picture.
 
 ## Pictures and sharing
 
-Imports accept PNG, JPEG, GIF, WebP, BMP, TIFF and AVIF. AVIF uses the existing Pillow
-decoder; its import/edit/save/reopen path is checked on Linux. Installer coverage must
-be recorded for each release, and older BadShop versions cannot open projects containing
-AVIF originals. HEIC/HEIF still needs conversion to PNG or JPEG in your photo application.
+Imports accept PNG, JPEG, GIF, WebP, BMP, TIFF, AVIF, and HEIC/HEIF. AVIF uses the existing Pillow
+decoder and HEIC/HEIF uses the LGPLv3 `pi-heif` (`libheif`/`libde265`) decoder inside the isolated
+decode worker; older BadShop releases (0.4.x) cannot open projects containing AVIF or HEIC originals.
 [Pillow includes AVIF support](https://pillow.readthedocs.io/en/latest/releasenotes/11.3.0.html)
 in its wheels on BadShop's targeted platforms. The original
 bytes are retained; normal editing uses an upright working copy with a longest side of

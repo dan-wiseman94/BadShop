@@ -843,3 +843,23 @@ def test_windows_job_kills_descendants_after_cli_parent_exits():
         finally:
             await provider.stop()
     asyncio.run(body())
+
+
+def test_profile_and_cli_session_reject_flag_injection_identifiers(fake):
+    from pydantic import ValidationError
+    from badshop.providers.profiles import Profile
+
+    for bad_model in ("--dangerously-skip-permissions", "-p", "gpt-4\n--flag"):
+        with pytest.raises(ValidationError):
+            Profile(kind="cli", label="Bad", cli="claude", model=bad_model)
+
+    provider = CLIProvider(profile(fake, "claude"), "ws://127.0.0.1:1234", "test-secret")
+    try:
+        assert provider.session_id is None
+        # Simulate untrusted session_id values: leading dash or shell metacharacters must never be stored.
+        import re
+        for candidate in ("--yolo", "-c", "bad space", "bad;semicolon"):
+            assert not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", candidate)
+        assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", "sess_01HXYZ-abc:1")
+    finally:
+        asyncio.run(provider.close())

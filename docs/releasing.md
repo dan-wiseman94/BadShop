@@ -211,7 +211,7 @@ Updater signatures do not replace Authenticode or Apple notarization.
 The exact Python lock (all groups), JavaScript lock (including development tools), and
 Rust lock are audited by `security.yml` on pull requests, main, weekly, and release calls.
 Any known vulnerability blocks; Rust warning exceptions are exact package/version/advisory
-reviews in `packaging/rust-advisory-review.json`, expire on 2026-12-07, and require fresh
+reviews in `packaging/rust-advisory-review.json`, expire on 2026-12-27, and require fresh
 call-site/upstream review before renewal. Passing with a reviewed warning is not a clean
 dependency bill of health. External Actions are pinned to immutable commits.
 

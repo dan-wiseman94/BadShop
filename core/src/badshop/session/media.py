@@ -27,7 +27,11 @@ MAX_BYTES = 200 * 2**20
 MAX_PIXELS = 32_000_000
 PREVIEW_BUDGET_BYTES = 256 * 2**20
 PREVIEW_TTL_SECONDS = 24 * 3600
-VIDEO_FORMATS = "mov,matroska,avi,mpegts,mpeg,ogg,asf,flv"
+VIDEO_FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,ogg,asf,flv"
+VIDEO_SUFFIXES = frozenset({
+    ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".ts", ".mts",
+    ".mpeg", ".mpg", ".ogv", ".ogg", ".wmv", ".asf", ".flv", ".3gp",
+})
 
 
 def picked_path(value: str, *, directory=False) -> Path:
@@ -183,43 +187,58 @@ class MediaSources:
                     if image.n_frames > 3000:
                         warnings.append("Only the first 3000 GIF frames were considered.")
             else:
-                import av
-                try:
-                    with av.open(str(frozen), options={"protocol_whitelist": "file,pipe",
-                                 "format_whitelist": VIDEO_FORMATS}, timeout=(10, 15)) as video:
-                        if not video.streams.video:
-                            raise EngineError("this file has no video stream")
-                        stream = video.streams.video[0]
-                        if stream.width * stream.height > MAX_PIXELS:
-                            raise EngineError("video dimensions exceed the preview limit")
-                        stream.codec_context.thread_count = 1
-                        duration = (float(stream.duration * stream.time_base) if stream.duration is not None
-                                    else float(video.duration or 0) / av.time_base)
-                        if not math.isfinite(duration) or duration <= start:
-                            raise EngineError("no video at that start time")
-                        stop = min(end if end is not None else start + 30, duration)
-                        if stop - start > 120:
-                            raise EngineError("preview at most 120 seconds at once")
-                        origin = float((stream.start_time or 0) * stream.time_base)
-                        deadline = time.monotonic() + 45
-                        for index in range(count):
-                            timestamp = start + (stop - start) * index / count
-                            if time.monotonic() >= deadline:
-                                raise EngineError("video preview timed out; choose a shorter clip")
-                            video.seek(int((timestamp + origin) / stream.time_base), stream=stream)
-                            for frame in video.decode(stream):
-                                if time.monotonic() >= deadline:
-                                    raise EngineError("video preview timed out; choose a shorter clip")
-                                if frame.width * frame.height > MAX_PIXELS:
-                                    raise EngineError("video dimensions exceed the preview limit")
-                                if frame.time is not None and frame.time + 1e-6 < timestamp + origin:
-                                    continue
-                                frames.append((small_image(frame.to_image()), {"time_s": round(timestamp, 4),
-                                              "label": f"At {timestamp:.3f}s"}))
-                                break
-                except av.FFmpegError:
+                if chosen.suffix.lower() not in VIDEO_SUFFIXES or raw.lstrip().upper().startswith(b"#EXTM3U"):
                     raise EngineError("video could not be decoded",
-                                      hint="choose a supported local clip or an earlier time") from None
+                                      hint="choose a supported local clip or an earlier time")
+                import os
+                os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
+                    f"protocol_whitelist;file|whitelist;{VIDEO_FORMATS}"
+                )
+                import cv2
+                capture = cv2.VideoCapture(str(frozen), cv2.CAP_FFMPEG)
+                try:
+                    if not capture.isOpened():
+                        raise EngineError("video could not be decoded",
+                                          hint="choose a supported local clip or an earlier time")
+                    width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+                    height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+                    if width <= 0 or height <= 0:
+                        raise EngineError("this file has no video stream")
+                    if width * height > MAX_PIXELS:
+                        raise EngineError("video dimensions exceed the preview limit")
+                    fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+                    total_frames = float(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+                    if not math.isfinite(fps) or fps <= 0:
+                        fps = 25.0
+                    duration = total_frames / fps if math.isfinite(total_frames) and total_frames > 0 else 0.0
+                    if not math.isfinite(duration) or duration <= start:
+                        raise EngineError("no video at that start time")
+                    stop = min(end if end is not None else start + 30, duration)
+                    if stop - start > 120:
+                        raise EngineError("preview at most 120 seconds at once")
+                    deadline = time.monotonic() + 45
+                    for index in range(count):
+                        timestamp = start + (stop - start) * index / count
+                        if time.monotonic() >= deadline:
+                            raise EngineError("video preview timed out; choose a shorter clip")
+                        target_frame = max(0, int(timestamp * fps + 1e-6))
+                        if not capture.set(cv2.CAP_PROP_POS_FRAMES, target_frame):
+                            capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
+                        ok, bgr = capture.read()
+                        if not ok or bgr is None:
+                            capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
+                            ok, bgr = capture.read()
+                        if not ok or bgr is None:
+                            continue
+                        if time.monotonic() >= deadline:
+                            raise EngineError("video preview timed out; choose a shorter clip")
+                        fh, fw = bgr.shape[:2]
+                        if fw * fh > MAX_PIXELS:
+                            raise EngineError("video dimensions exceed the preview limit")
+                        frames.append((small_image(Image.fromarray(bgr[:, :, ::-1], "RGB")),
+                                       {"time_s": round(timestamp, 4), "label": f"At {timestamp:.3f}s"}))
+                finally:
+                    capture.release()
                 warnings.append("Video times are requested seek positions; the selected frame is frozen for replay.")
         if not frames:
             raise EngineError("no frames could be extracted")

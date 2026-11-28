@@ -213,27 +213,30 @@ def install_builtin(library: AssetLibrary, id: str):
     if id not in BUILTINS:
         raise EngineError("unknown built-in asset pack")
     session = Session.new()
-    name, _, labels = BUILTINS[id]
-    entries = []
-    for index, label in enumerate(labels):
-        if id in ('pixel-buttons', 'blinkie-labels', 'terminal-tiles', 'homepage-tiles'):
-            from badshop.engine import retro
-            if id in ('pixel-buttons', 'blinkie-labels'):
-                im = retro.render(retro.RetroParams(style='badge' if id == 'pixel-buttons' else 'blinkie', title=label), []).outputs[0].image
+    try:
+        name, _, labels = BUILTINS[id]
+        entries = []
+        for index, label in enumerate(labels):
+            if id in ('pixel-buttons', 'blinkie-labels', 'terminal-tiles', 'homepage-tiles'):
+                from badshop.engine import retro
+                if id in ('pixel-buttons', 'blinkie-labels'):
+                    im = retro.render(retro.RetroParams(style='badge' if id == 'pixel-buttons' else 'blinkie', title=label), []).outputs[0].image
+                else:
+                    im = retro.pattern(retro.PatternParams(width=64, height=64, pattern=label.lower(), seed=index,
+                        background='#061408' if id == 'terminal-tiles' else '#000033', foreground='#77ff88' if id == 'terminal-tiles' else '#ffff00')).outputs[0].image
             else:
-                im = retro.pattern(retro.PatternParams(width=64, height=64, pattern=label.lower(), seed=index,
-                    background='#061408' if id == 'terminal-tiles' else '#000033', foreground='#77ff88' if id == 'terminal-tiles' else '#ffff00')).outputs[0].image
-        else:
-            im = _sticker(id, index, label)
-        buf = io.BytesIO()
-        im.save(buf, "PNG")
-        source = Source(kind="builtin-pack", title=f"{name}: {label}", creator="badshop procedural artwork",
-                        license="MIT", page=None)
-        meta = session.artifacts.add(buf.getvalue(), label, source=source, new_use=True)
-        entries.append(library.save(session, meta.id, label, [id, "prop", "transparent" if im.mode == 'RGBA' else 'opaque'],
-                                   AssetDetails(anchors={"center": (im.width // 2, im.height // 2), "bottom": (im.width // 2, im.height - 1)},
-                                                notes=f"Original geometric artwork drawn by badshop; pack: {name}.")))
-    return entries
+                im = _sticker(id, index, label)
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            source = Source(kind="builtin-pack", title=f"{name}: {label}", creator="badshop procedural artwork",
+                            license="MIT", page=None)
+            meta = session.artifacts.add(buf.getvalue(), label, source=source, new_use=True)
+            entries.append(library.save(session, meta.id, label, [id, "prop", "transparent" if im.mode == 'RGBA' else 'opaque'],
+                                       AssetDetails(anchors={"center": (im.width // 2, im.height // 2), "bottom": (im.width // 2, im.height - 1)},
+                                                    notes=f"Original geometric artwork drawn by badshop; pack: {name}.")))
+        return entries
+    finally:
+        session.artifacts.close()
 
 
 def _absolute(path: str) -> Path:

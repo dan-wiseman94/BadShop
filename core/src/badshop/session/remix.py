@@ -85,33 +85,36 @@ def _clean_image(session: Session, aid: str) -> bytes:
 def export(session: Session, artifact_id: str, include_credits: bool = False) -> Path:
     ids, indices = dependencies(session, artifact_id)
     clean = Session.new("Remix", decoder=session.artifacts.decoder)
-    mapped = {}
-    for index, aid in enumerate(ids):
-        source = session.artifacts.meta[aid].source if include_credits else None
-        mapped[aid] = clean.artifacts.add(_clean_image(session, aid), f"picture-{index + 1}", source=source, new_use=True).id
-    for index in indices:
-        old = session.data.steps[index]
-        tool = "transform" if old.bypassed else old.tool
-        raw = {"image": old.params["image"]} if old.bypassed else dict(old.params)
-        # File-name hints are not part of the joke.
-        if "name" in raw:
-            raw["name"] = None
-        params = map_image_refs(REGISTRY[tool].params, raw, lambda ref: mapped[session.artifacts.resolve(ref)])
-        inputs = set(image_refs(REGISTRY[tool].params, params))
-        step = clean.propose(tool, params, 'user')
-        step.status = 'done'
-        step.outputs = [mapped[aid] for aid in old.outputs]
-        step.output_ports = {key: mapped[aid] for key, aid in old.output_ports.items()}
-        for key, aid in step.output_ports.items():
-            clean.artifacts.meta[aid] = clean.artifacts.meta[aid].model_copy(update={
-                'produced_by': step.id, 'invocation_id': step.invocation_id, 'output_key': key, 'inputs': tuple(inputs)})
-    session.output_dir.mkdir(parents=True, exist_ok=True)
-    path = session.output_dir / f"remix-{secrets.token_hex(8)}.badshop"
-    # Own a new destination before project.save's atomic replace; never replace a user's file.
-    with path.open("xb"):
-        pass
     try:
-        return project.save(clean, path)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
+        mapped = {}
+        for index, aid in enumerate(ids):
+            source = session.artifacts.meta[aid].source if include_credits else None
+            mapped[aid] = clean.artifacts.add(_clean_image(session, aid), f"picture-{index + 1}", source=source, new_use=True).id
+        for index in indices:
+            old = session.data.steps[index]
+            tool = "transform" if old.bypassed else old.tool
+            raw = {"image": old.params["image"]} if old.bypassed else dict(old.params)
+            # File-name hints are not part of the joke.
+            if "name" in raw:
+                raw["name"] = None
+            params = map_image_refs(REGISTRY[tool].params, raw, lambda ref: mapped[session.artifacts.resolve(ref)])
+            inputs = set(image_refs(REGISTRY[tool].params, params))
+            step = clean.propose(tool, params, 'user')
+            step.status = 'done'
+            step.outputs = [mapped[aid] for aid in old.outputs]
+            step.output_ports = {key: mapped[aid] for key, aid in old.output_ports.items()}
+            for key, aid in step.output_ports.items():
+                clean.artifacts.meta[aid] = clean.artifacts.meta[aid].model_copy(update={
+                    'produced_by': step.id, 'invocation_id': step.invocation_id, 'output_key': key, 'inputs': tuple(inputs)})
+        session.output_dir.mkdir(parents=True, exist_ok=True)
+        path = session.output_dir / f"remix-{secrets.token_hex(8)}.badshop"
+        # Own a new destination before project.save's atomic replace; never replace a user's file.
+        with path.open("xb"):
+            pass
+        try:
+            return project.save(clean, path)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+    finally:
+        clean.artifacts.close()

@@ -14,7 +14,7 @@ def test_repair_restores_source_rgb_and_removes_overlap_in_original_coordinates(
     assert output.image.size == (8, 8)
     assert output.image.getpixel((0, 0)) == (17, 33, 99, 255)
     assert output.image.getpixel((3, 3)) == (17, 33, 99, 0)
-    assert set(output.image.getchannel("A").getdata()) == {0, 255}
+    assert set(output.image.getchannel("A").tobytes()) == {0, 255}
     assert output.encode() == cutout(params, source).outputs[0].encode()
     assert source.getpixel((2, 2))[3] == 0
 

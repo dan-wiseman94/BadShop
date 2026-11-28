@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { action } from "../data";
+import { action, queries } from "../data";
 import { useOperation } from "../useOperation";
 import { captureScreen } from "../native";
-import type { MediaPreview } from "../types";
+import { sourceCard } from "../sourceCard";
+import type { MediaPreview, Session } from "../types";
 
 export function ImportSources({ onFiles, onClipboard, onAttach, onCapture, onClose }: {
   onFiles: () => void;
@@ -32,17 +33,32 @@ export function ImportSources({ onFiles, onClipboard, onAttach, onCapture, onClo
       <form className="studio-form" onSubmit={event => {
         event.preventDefault();
         void perform(async () => {
-          const step = await action("tools.run", { tool: "acquire", params: { url: url.trim() } });
+          const card = sourceCard(url);
+          if (card) {
+            const current = queries.getQueryData<Session>(["session.get"]);
+            if (!current) throw new Error("Open a project before adding a picture.");
+            const result = await action("materials.acquire", {
+              params: card,
+              expected_revision: current.document_revision,
+            });
+            onAttach(result.working.id);
+            return;
+          }
+          const trimmed = url.trim();
+          if (!/^https?:\/\//i.test(trimmed)) {
+            throw new Error("Enter an http:// or https:// image link, or paste a browser source card.");
+          }
+          const step = await action("tools.run", { tool: "acquire", params: { url: trimmed } });
           if (step.status !== "done" || !step.outputs[0])
             throw new Error(step.error?.message ?? "The image link could not be imported.");
           onAttach(step.outputs[0]);
         });
       }}>
         <label className="wide">Image link
-          <input type="url" required value={url} disabled={busy} placeholder="https://…"
+          <input type="text" required value={url} disabled={busy} placeholder="https://… or browser source card"
             onChange={event => setUrl(event.target.value)} />
         </label>
-        <p className="muted">Use a direct image URL. BadShop downloads it only when you press Import link.</p>
+        <p className="muted">Use a direct image URL or a browser source card. BadShop downloads it only when you press Import link.</p>
         <button disabled={busy || !url.trim()}>{busy ? "Importing…" : "Import link"}</button>
       </form>
       {error && <p className="error-banner" role="alert">{error}</p>}

@@ -39,7 +39,7 @@ type Candidate = {
   };
   reasons?: string[];
 };
-export type MaterialReceipt = { operation_id?: string; base_revision?: number; result_revision?: number };
+type MaterialReceipt = { operation_id?: string; base_revision?: number; result_revision?: number };
 export type MaterialTarget = {
   label: string;
   actionLabel?: string;

@@ -239,3 +239,68 @@ for (const [theme, name] of [
   expect(Math.min(...contrasts), "Selected step and tool result text contrast").toBeGreaterThanOrEqual(4.5);
   await page.screenshot({ path: test.info().outputPath(`theme-${theme}-selected-step.png`) });
 });
+
+test("recorded canvas elements stay transparent and positioned across all nine themes, and arcade primary actions meet contrast", async ({
+  page,
+  core,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("badshop.welcome", "1");
+    localStorage.setItem("badshop.workspace", "advanced");
+  });
+  await page.goto(`/?core_port=${core.port}&core_token=${core.token}`);
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+  const initial = (await core.call("session.get")) as Session;
+  const artifactId = Object.keys(initial.artifacts)[0];
+  await core.call("tools.run", {
+    tool: "text",
+    params: { image: artifactId, text: "CAPTION", font: "bundled" },
+  });
+  const hitArea = page.locator("button.recorded-element").first();
+  await expect(hitArea).toBeVisible();
+
+  for (const theme of ["dark", "light", "classic", "xp", "terminal", "geocities", "y2k", "paper", "arcade"]) {
+    await page.evaluate((next) => {
+      document.documentElement.dataset.theme = next;
+    }, theme);
+    const computed = await hitArea.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const before = getComputedStyle(node, "::before");
+      const after = getComputedStyle(node, "::after");
+      return {
+        position: style.position,
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        padding: style.padding,
+        margin: style.margin,
+        beforeContent: before.content,
+        afterContent: after.content,
+      };
+    });
+    expect(computed, `recorded-element style in ${theme}`).toEqual({
+      position: "absolute",
+      backgroundColor: "rgba(0, 0, 0, 0)",
+      backgroundImage: "none",
+      padding: "0px",
+      margin: "0px",
+      beforeContent: "none",
+      afterContent: "none",
+    });
+  }
+
+  // Verify arcade primary Share button meets >= 4.5:1 text contrast.
+  const arcadeContrast = await page.locator("button.export").evaluate((element) => {
+    const luminance = (color: string) => {
+      const rgb = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+    };
+    const style = getComputedStyle(element);
+    const fg = luminance(style.color);
+    const bg = luminance(style.backgroundColor);
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+  });
+  expect(arcadeContrast).toBeGreaterThanOrEqual(4.5);
+});

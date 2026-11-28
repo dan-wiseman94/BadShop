@@ -28,6 +28,8 @@ from badshop.server import rpc
 from badshop.server.grants import AdapterGrant
 
 HELLO_TIMEOUT_S = 10.0
+MAX_HELLO_BYTES = 16 * 1024
+MAX_CONNECTIONS = 64
 MAX_MESSAGE = 64 * 2**20  # a big photo sent to artifacts.import as base64
 MAX_REQUESTS = 64  # never retain an unbounded number of long-running calls per socket
 MAX_REQUEST_BYTES = 64 * 2**20
@@ -41,6 +43,7 @@ log = logging.getLogger("badshop.server")
 @dataclass
 class _Clients:
     users: int = 0  # open connections whose actor is "user"
+    total: int = 0  # total concurrent WebSocket connections
 
 
 async def _hello(ws: ServerConnection, token: str, app: CoreApp) -> tuple[str, AdapterGrant | None, str | None] | None:
@@ -50,8 +53,11 @@ async def _hello(ws: ServerConnection, token: str, app: CoreApp) -> tuple[str, A
     except TimeoutError:
         await ws.close(CloseCode.POLICY_VIOLATION, "no hello")
         return None
+    if not isinstance(raw, str) or len(raw) > MAX_HELLO_BYTES:
+        await ws.close(CloseCode.POLICY_VIOLATION, "the first message must be a hello")
+        return None
     try:
-        msg = json.loads(raw) if isinstance(raw, str) else None
+        msg = json.loads(raw)
     except (ValueError, RecursionError):  # not JSON, or nested too deep for the parser
         msg = None
     given = msg.get("token") if isinstance(msg, dict) else None
@@ -74,7 +80,8 @@ async def _hello(ws: ServerConnection, token: str, app: CoreApp) -> tuple[str, A
         if grant is not None:
             # Capture the run before sending welcome, while this exact bearer
             # is still current. Discovery sockets never get a run assignment.
-            run_id = grant.run_id if given == grant.run_token else None
+            run_id = (grant.run_id if grant.run_token is not None
+                      and hmac.compare_digest(given, grant.run_token) else None)
             return grant.execution_actor, grant, run_id
         reason = 'bad token'
     elif not hmac.compare_digest(given.encode("utf-8", "surrogatepass"), actor_token(token, actor).encode("utf-8")):
@@ -219,7 +226,14 @@ async def serve(app: CoreApp, token: str, host: str = "127.0.0.1", port: int = 0
     clients = _Clients()
 
     async def handler(ws: ServerConnection) -> None:
-        await _connection(app, token, clients, ws)
+        if clients.total >= MAX_CONNECTIONS:
+            await ws.close(CloseCode.TRY_AGAIN_LATER, "too many local connections")
+            return
+        clients.total += 1
+        try:
+            await _connection(app, token, clients, ws)
+        finally:
+            clients.total -= 1
 
     where = {"sock": sock} if sock is not None else {"host": host, "port": port}
     # compression=None: on loopback deflate only costs CPU, and most payloads are base64 images anyway

@@ -676,7 +676,8 @@ button.primary {
   background: none;
   border: 0;
   font-size: 0.9231rem;
-  width: 61px;
+  width: auto;
+  min-width: 4.7rem;
 }
 .viewer-stage {
   display: flex;
@@ -856,7 +857,7 @@ button.primary {
   align-items: center;
   gap: 3px;
   padding-top: 3px;
-  max-width: 76px;
+  max-width: none;
   flex-shrink: 0;
 }
 .artifact-list {

@@ -1,0 +1,241 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "process",
+      "command": "uv",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: doctor",
+      "args": [
+        "run",
+        "--project",
+        "core",
+        "--locked",
+        "python",
+        "scripts/verify.py",
+        "doctor"
+      ]
+    },
+    {
+      "type": "process",
+      "command": "uv",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: Python regression",
+      "args": [
+        "run",
+        "--project",
+        "core",
+        "--locked",
+        "python",
+        "scripts/verify.py",
+        "python",
+        "--python-test",
+        "${input:pythonTest}"
+      ]
+    },
+    {
+      "type": "process",
+      "command": "uv",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: component regression",
+      "args": [
+        "run",
+        "--project",
+        "core",
+        "--locked",
+        "python",
+        "scripts/verify.py",
+        "component",
+        "--component-test",
+        "${input:componentTest}"
+      ]
+    },
+    {
+      "type": "process",
+      "command": "uv",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: browser journey",
+      "args": [
+        "run",
+        "--project",
+        "core",
+        "--locked",
+        "python",
+        "scripts/verify.py",
+        "browser",
+        "--browser-test",
+        "${input:browserTest}"
+      ]
+    },
+    {
+      "type": "process",
+      "command": "uv",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: task start",
+      "args": [
+        "run",
+        "--project",
+        "core",
+        "--locked",
+        "python",
+        "scripts/task.py",
+        "start",
+        "--accept",
+        "${input:acceptance}"
+      ]
+    },
+    {
+      "type": "process",
+      "command": "uv",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: task finish",
+      "args": [
+        "run",
+        "--project",
+        "core",
+        "--locked",
+        "python",
+        "scripts/task.py",
+        "finish"
+      ]
+    },
+    {
+      "type": "process",
+      "command": "bash",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: start app",
+      "args": [
+        "./start.sh"
+      ],
+      "windows": {
+        "command": "cmd.exe",
+        "args": [
+          "/d",
+          "/c",
+          "start.cmd"
+        ]
+      }
+    },
+    {
+      "type": "shell",
+      "command": "corepack",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: inspect trace",
+      "args": [
+        "pnpm@10",
+        "--dir",
+        "app",
+        "exec",
+        "playwright",
+        "show-trace",
+        "${input:trace}"
+      ],
+      "windows": {
+        "command": "corepack.cmd"
+      }
+    },
+    {
+      "type": "shell",
+      "command": "npx",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: MCP Inspector",
+      "args": [
+        "--yes",
+        "@modelcontextprotocol/inspector@2.15.0",
+        "uv",
+        "run",
+        "--project",
+        "core",
+        "--locked",
+        "python",
+        "scripts/inspect_mcp.py"
+      ],
+      "windows": {
+        "command": "npx.cmd"
+      }
+    },
+    {
+      "type": "shell",
+      "command": "code",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "label": "BadShop: install recommended extensions",
+      "args": [
+        "--install-extension",
+        "ms-python.python",
+        "--install-extension",
+        "ms-python.vscode-pylance",
+        "--install-extension",
+        "charliermarsh.ruff",
+        "--install-extension",
+        "rust-lang.rust-analyzer",
+        "--install-extension",
+        "ms-playwright.playwright"
+      ],
+      "windows": {
+        "command": "code.cmd"
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "pythonTest",
+      "type": "promptString",
+      "description": "Python file or exact node ID",
+      "default": "core/tests/test_inspector.py"
+    },
+    {
+      "id": "componentTest",
+      "type": "promptString",
+      "description": "Component test file",
+      "default": "tests/session-actions.test.tsx"
+    },
+    {
+      "id": "browserTest",
+      "type": "promptString",
+      "description": "Browser journey file",
+      "default": "e2e/project-journey.spec.ts"
+    },
+    {
+      "id": "acceptance",
+      "type": "promptString",
+      "description": "Concrete acceptance criterion",
+      "default": ""
+    },
+    {
+      "id": "trace",
+      "type": "promptString",
+      "description": "Absolute path to a retained trace.zip",
+      "default": ""
+    }
+  ]
+}

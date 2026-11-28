@@ -202,7 +202,7 @@ def execute_call(call: ToolCall) -> ToolOutcome:
 def runtime_fingerprint() -> dict:
     """A lockfile/codec/platform change can change pixels or encoded artifact IDs."""
     libraries = {}
-    for package in ("pillow", "pillow-heif", "av", "pypdfium2", "numpy", "opencv-python-headless", "onnxruntime", "rembg"):
+    for package in ("pillow", "pi-heif", "pypdfium2", "numpy", "opencv-python-headless", "onnxruntime", "rembg"):
         try:
             libraries[package] = version(package)
         except PackageNotFoundError:

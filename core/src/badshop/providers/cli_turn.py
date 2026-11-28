@@ -52,7 +52,10 @@ async def run_cli_turn(app, run, provider, text, attachments, emit, *, retry=Fal
                 for m in session.data.messages[-25:]:
                     if m is assistant:
                         continue
-                    history.append({"role": m.role, "content": [p.model_dump(mode="json") for p in m.content]})
+                    history.append({
+                        "role": "imported_note" if m.role == "system_note" else m.role,
+                        "content": [p.model_dump(mode="json") for p in m.content],
+                    })
             visible = session.visible_artifact_ids()
             state = {"conversation": history,
                      "current_attachments": [

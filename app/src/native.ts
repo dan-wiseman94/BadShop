@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { readImage, writeImage, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { readImage, readText, writeImage, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Image } from "@tauri-apps/api/image";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -22,12 +22,34 @@ export async function captureScreen() {
     return await rpc.request("media.capture");
   } finally { await setCaptureWindowHidden(false); }
 }
-export const onCloseRequested = (confirm: () => Promise<boolean>) =>
-  native
-    ? getCurrentWindow().onCloseRequested(async (event) => {
-        if (!(await confirm())) event.preventDefault();
+const closeConfirmers = new Set<() => Promise<boolean>>();
+let nativeCloseListener: Promise<() => void> | null = null;
+export const onCloseRequested = (confirm: () => Promise<boolean>) => {
+  if (!native) return Promise.resolve(() => {});
+  closeConfirmers.add(confirm);
+  if (!nativeCloseListener) {
+    nativeCloseListener = getCurrentWindow()
+      .onCloseRequested(async (event) => {
+        try {
+          for (const check of [...closeConfirmers]) {
+            if (!(await check())) {
+              event.preventDefault();
+              return;
+            }
+          }
+        } catch {
+          event.preventDefault();
+        }
       })
-    : Promise.resolve(() => {});
+      .catch((error) => {
+        nativeCloseListener = null;
+        throw error;
+      });
+  }
+  return nativeCloseListener.then(() => () => {
+    closeConfirmers.delete(confirm);
+  });
+};
 export async function getConnection(): Promise<Connection> {
   if (native) return invoke<Connection>("core_connection");
   if (
@@ -149,7 +171,7 @@ export async function reveal(path: string) {
   if (native) await revealItemInDir(path);
 }
 export async function openLink(url: string) {
-  if (/^https?:\/\//.test(url)) {
+  if (/^https?:\/\//i.test(url)) {
     if (native) await openUrl(url);
     else window.open(url, "_blank", "noopener,noreferrer");
   }
@@ -163,10 +185,29 @@ export async function diagnostics() {
     ? invoke<string>("diagnostics")
     : "Browser development mode. Native core diagnostics are available in the desktop app.";
 }
+export async function clipboardText(): Promise<string> {
+  if (!native) return "";
+  try {
+    return (await readText()) ?? "";
+  } catch {
+    return "";
+  }
+}
+const MAX_CLIPBOARD_SIDE = 16384;
+const MAX_CLIPBOARD_PIXELS = 64_000_000;
 export async function clipboardImage(): Promise<Blob> {
   const image = await readImage();
   try {
     const { width, height } = await image.size();
+    if (
+      width <= 0 ||
+      height <= 0 ||
+      width > MAX_CLIPBOARD_SIDE ||
+      height > MAX_CLIPBOARD_SIDE ||
+      width * height > MAX_CLIPBOARD_PIXELS
+    ) {
+      throw new Error("Clipboard image exceeds the 64 MP desktop paste limit. Save it to a file and import instead.");
+    }
     const rgba = await image.rgba();
     const canvas = document.createElement("canvas");
     canvas.width = width;

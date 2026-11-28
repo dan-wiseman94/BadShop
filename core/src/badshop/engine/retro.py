@@ -698,8 +698,9 @@ def export_profile(p, im):
         finally:
             im.seek(original_frame)
         while True:
+            disposal = 2 if any(has_alpha(frame) for frame in frames) else None
             output = Output("result", frames[0], "export.gif", fmt="GIF", frames=frames,
-                            duration=durations, loop=loop)
+                            duration=durations, loop=loop, disposal=disposal)
             length = len(output.encode())
             if p.max_bytes is None or length <= p.max_bytes:
                 return EngineResult(outputs=[output], data={"bytes": length, "frames": len(frames),

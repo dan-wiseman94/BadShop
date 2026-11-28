@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -42,6 +43,26 @@ PROGRESS: Callable[[str, int, int | None], None] | None = None
 # Optional application stop signal, checked before opening and between reads. Worker processes
 # have their own hook; cancelling a provider never changes another download's signal.
 CANCEL: Callable[[str], bool] | None = None
+_THREAD_NET = threading.local()
+
+
+def thread_network_guard(url_policy: Callable[[str], None], connect: Callable[..., socket.socket]):
+    """Bind public-address validation to the current thread without mutating global hooks."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _scope():
+        prev_policy = getattr(_THREAD_NET, "url_policy", None)
+        prev_connect = getattr(_THREAD_NET, "connect", None)
+        _THREAD_NET.url_policy = url_policy
+        _THREAD_NET.connect = connect
+        try:
+            yield
+        finally:
+            _THREAD_NET.url_policy = prev_policy
+            _THREAD_NET.connect = prev_connect
+
+    return _scope()
 
 
 class DownloadCancelled(EngineError):
@@ -52,8 +73,9 @@ class DownloadCancelled(EngineError):
 
 
 def _check_hop(url: str) -> None:
-    if URL_POLICY is not None:
-        URL_POLICY(url)
+    policy = getattr(_THREAD_NET, "url_policy", None) or URL_POLICY
+    if policy is not None:
+        policy(url)
 
 
 class _WebOnlyRedirects(urllib.request.HTTPRedirectHandler):
@@ -79,7 +101,7 @@ _OPENER = urllib.request.build_opener(_WebOnlyRedirects)
 
 
 def _guarded_connection(connection_type, request):
-    connector = CONNECT
+    connector = getattr(_THREAD_NET, "connect", None) or CONNECT
     def connection(host, **kwargs):
         result = connection_type(host, **kwargs)
         if connector is not None:
@@ -107,7 +129,8 @@ _GUARDED_OPENER = urllib.request.build_opener(
 
 def _open(url: str, timeout: float, headers: dict[str, str] | None = None):
     _check_hop(url)
-    opener = _GUARDED_OPENER if CONNECT is not None else _OPENER
+    connector = getattr(_THREAD_NET, "connect", None) or CONNECT
+    opener = _GUARDED_OPENER if connector is not None else _OPENER
     return opener.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})}),
                        timeout=timeout)
 

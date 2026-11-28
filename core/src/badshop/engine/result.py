@@ -19,6 +19,7 @@ class Output:
     duration: int | list[int] | None = None
     caption: str = ""  # printed after the path on the same line
     loop: int = 0
+    disposal: int | None = None
     original_data: bytes | None = field(default=None, repr=False, compare=False)
 
     def ext(self) -> str:
@@ -27,8 +28,9 @@ class Output:
     def encode(self) -> bytes:
         buf = io.BytesIO()
         if self.frames:
+            kw = {"disposal": self.disposal} if self.disposal is not None else {}
             self.frames[0].save(buf, "GIF", save_all=True, append_images=self.frames[1:],
-                                duration=self.duration, loop=self.loop, optimize=False)
+                                duration=self.duration, loop=self.loop, optimize=False, **kw)
         elif self.fmt == "JPEG":
             kw = {"quality": self.quality} if self.quality is not None else {}
             self.image.save(buf, "JPEG", **kw)

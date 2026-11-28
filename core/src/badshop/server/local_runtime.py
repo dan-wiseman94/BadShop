@@ -98,17 +98,28 @@ class LocalVisionRuntime:
                 paths.append("/usr/lib/wsl/lib")
             env["LD_LIBRARY_PATH"] = os.pathsep.join(paths + ([original] if original else []))
         flags = 0
+        preexec = None
         if sys.platform == "win32":
             from badshop.providers.windows_job import Job
             self._job = Job()
             flags = subprocess.CREATE_NO_WINDOW | 0x00000004  # assign suspended child to the job
+        elif sys.platform == "linux":
+            import ctypes
+            import signal as _signal
+
+            def _die_with_parent() -> None:
+                try:
+                    ctypes.CDLL("libc.so.6").prctl(1, _signal.SIGTERM)
+                except OSError:
+                    pass
+            preexec = _die_with_parent
         folder = log_dir()
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "on-device-ai.log").open("wb") as log:
             log.write(f"BadShop runtime: {vision_packages.selected()[0]}, {'GPU' if gpu else 'CPU'}\n".encode())
             log.flush()
             self._process = subprocess.Popen(args, env=env, cwd=server.parent, stdin=subprocess.DEVNULL,
-                                             stdout=log, stderr=log, creationflags=flags)
+                                             stdout=log, stderr=log, creationflags=flags, preexec_fn=preexec)
         if self._job is not None:
             self._job.assign_and_resume(self._process.pid)
 

@@ -14,7 +14,7 @@ identity_file.parent.mkdir(parents=True, exist_ok=True)
 identity_file.write_text(source_identity(root / 'core/src/badshop'), encoding='utf-8')
 binaries, datas, hidden = [], [], []
 datas.append((str(identity_file), 'badshop'))
-for package in ('badshop', 'rembg', 'onnxruntime', 'keyring', 'mcp', 'pillow_heif', 'pypdfium2', 'pypdfium2_raw', 'av'):
+for package in ('badshop', 'rembg', 'onnxruntime', 'keyring', 'mcp', 'pi_heif', 'pypdfium2', 'pypdfium2_raw'):
     d, b, h = collect_all(package, filter_submodules=lambda n: not n.startswith(('mcp.cli', 'rembg.cli')))
     datas += d
     binaries += b

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 
-export const paneDefaults = { left: 318, right: 316 };
+const paneDefaults = { left: 318, right: 316 };
 const minimum = { left: 260, right: 270 };
 type Widths = typeof paneDefaults;
 
-export function fitPanes(preferred: Widths, contentWidth: number): Widths {
+function fitPanes(preferred: Widths, contentWidth: number): Widths {
   const budget = Math.max(530, contentWidth - 12 - 250);
   const left = Math.max(minimum.left, preferred.left);
   const right = Math.max(minimum.right, preferred.right);
