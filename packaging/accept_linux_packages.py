@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import shlex
 from pathlib import Path
@@ -20,7 +21,14 @@ def packages(candidate, root, output):
     assert os.environ.get('GITHUB_ACTIONS') == 'true'
     baseline = root / 'package-baseline'
     baseline.mkdir()
-    run('gh', 'release', 'download', 'v0.4.3', '--dir', baseline, '--pattern', '*.deb', '--pattern', '*.flatpak')
+    staged_dir = os.environ.get('BADSHOP_UPDATE_BASELINE_DIR')
+    staged = [p for pattern in ('*.deb', '*.flatpak')
+              for p in (Path(staged_dir).glob(pattern) if staged_dir and Path(staged_dir).is_dir() else ())]
+    if len(staged) == 2:
+        for src in staged:
+            shutil.copy2(src, baseline / src.name)
+    else:
+        run('gh', 'release', 'download', 'v0.4.3', '--dir', baseline, '--pattern', '*.deb', '--pattern', '*.flatpak')
     previous_deb, = baseline.glob('*.deb')
     next_deb, = candidate.glob('*.deb')
     package = subprocess.check_output(['dpkg-deb', '-f', str(next_deb), 'Package'], text=True).strip()

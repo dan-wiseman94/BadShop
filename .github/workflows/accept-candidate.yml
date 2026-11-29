@@ -31,7 +31,8 @@ jobs:
           mkdir -p staged/candidate staged/baseline
           gh release download "$CANDIDATE_TAG" --repo "$GITHUB_REPOSITORY" --dir staged/candidate
           gh release download v0.4.3 --repo "$GITHUB_REPOSITORY" --dir staged/baseline \
-            --pattern '*x64-setup.exe' --pattern '*.AppImage' --pattern 'badshop-macos-*.app.tar.gz'
+            --pattern '*x64-setup.exe' --pattern '*.AppImage' --pattern 'badshop-macos-*.app.tar.gz' \
+            --pattern '*.deb' --pattern '*.flatpak'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: staged-candidate-${{ github.run_id }}-${{ github.run_attempt }}
