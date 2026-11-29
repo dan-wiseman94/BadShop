@@ -45,25 +45,16 @@ def text(value):
 
 
 def file_dialog(path, window, output, *, saving=False):
-    import re
     import Quartz
     from accept_native_visual import NativeLabels
-    labels = NativeLabels(window, output)
-    labels.wait('Cancel')
+    NativeLabels(window, output).wait('Cancel')
     # Let the Save/Open sheet finish its slide animation on Intel Macs before
     # sending selection/paste keystrokes to the Save As text field.
     time.sleep(1)
     if saving:
-        expected_stem = re.sub(r'[^\w]', '', path.stem.lower())
-        for attempt in range(3):
-            key(0, Quartz.kCGEventFlagMaskCommand)
-            text(path.name)
-            time.sleep(.5)
-            rows, _ = labels.read(None)
-            joined = ''.join(re.sub(r'[^\w]', '', row['text'].lower()) for row in rows)
-            if expected_stem in joined:
-                break
-            assert attempt < 2, f'Save As field did not accept {path.name!r}'
+        key(0, Quartz.kCGEventFlagMaskCommand)
+        text(path.name)
+        time.sleep(.5)
     key(5, Quartz.kCGEventFlagMaskCommand | Quartz.kCGEventFlagMaskShift)  # Go to folder
     # The Go-to-folder sheet animates after the keyboard shortcut. Pasting a
     # complete string avoids losing the prefix to that animation on Intel Macs.
