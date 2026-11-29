@@ -29,7 +29,7 @@ class NativeLabels:
             if threshold == 'green':
                 gray = image.convert('RGB').getchannel('G').resize(
                     (image.width * 3, image.height * 3), Image.Resampling.LANCZOS
-                ).point(lambda value: 0 if value < 195 else 255)
+                ).point(lambda value: 0 if value < 145 else 255)
             else:
                 gray = image.convert('L')
                 if threshold is not None:
@@ -37,7 +37,8 @@ class NativeLabels:
                 gray = gray.resize((image.width * 3, image.height * 3),
                                    Image.Resampling.LANCZOS if threshold is None else Image.Resampling.NEAREST)
             gray.save(ocr)
-        result = subprocess.check_output(['tesseract', str(ocr), 'stdout', '--psm', '11', 'tsv'],
+        psm = '6' if threshold == 'green' else '11'
+        result = subprocess.check_output(['tesseract', str(ocr), 'stdout', '--psm', psm, 'tsv'],
                                          stderr=subprocess.DEVNULL, text=True, timeout=20)
         (self.output / 'native-labels.tsv').write_text(result)
         rows = [r for r in csv.DictReader(io.StringIO(result), delimiter='\t') if r['text'].strip()]
