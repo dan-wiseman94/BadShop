@@ -73,6 +73,21 @@ def data_url(image, size=250):
     return "data:image/png;base64," + base64.b64encode(png(thumb)).decode("ascii")
 
 
+def _open_video_capture(frozen: Path):
+    import os
+    import sys
+    os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
+        f"protocol_whitelist;file|whitelist;{VIDEO_FORMATS}"
+    )
+    import cv2
+    capture = cv2.VideoCapture(str(frozen), cv2.CAP_FFMPEG)
+    if not capture.isOpened() and sys.platform == "darwin":
+        # Intel macOS opencv-python-headless wheels omit bundled FFmpeg and decode via AVFoundation.
+        capture.release()
+        capture = cv2.VideoCapture(str(frozen), cv2.CAP_AVFOUNDATION)
+    return cv2, capture
+
+
 class MediaSources:
     def __init__(self, root=None):
         self.root = Path(root) if root else assets.data_dir() / "media-previews"
@@ -190,12 +205,7 @@ class MediaSources:
                 if chosen.suffix.lower() not in VIDEO_SUFFIXES or raw.lstrip().upper().startswith(b"#EXTM3U"):
                     raise EngineError("video could not be decoded",
                                       hint="choose a supported local clip or an earlier time")
-                import os
-                os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
-                    f"protocol_whitelist;file|whitelist;{VIDEO_FORMATS}"
-                )
-                import cv2
-                capture = cv2.VideoCapture(str(frozen), cv2.CAP_FFMPEG)
+                cv2, capture = _open_video_capture(frozen)
                 try:
                     if not capture.isOpened():
                         raise EngineError("video could not be decoded",
@@ -210,6 +220,13 @@ class MediaSources:
                     total_frames = float(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
                     if not math.isfinite(fps) or fps <= 0:
                         fps = 25.0
+                    if not math.isfinite(total_frames) or total_frames <= 0:
+                        probed = 0
+                        while probed < 900 and capture.grab():
+                            probed += 1
+                        total_frames = float(probed)
+                        capture.release()
+                        _, capture = _open_video_capture(frozen)
                     duration = total_frames / fps if math.isfinite(total_frames) and total_frames > 0 else 0.0
                     if not math.isfinite(duration) or duration <= start:
                         raise EngineError("no video at that start time")
@@ -217,17 +234,25 @@ class MediaSources:
                     if stop - start > 120:
                         raise EngineError("preview at most 120 seconds at once")
                     deadline = time.monotonic() + 45
+                    current_frame = 0
                     for index in range(count):
                         timestamp = start + (stop - start) * index / count
                         if time.monotonic() >= deadline:
                             raise EngineError("video preview timed out; choose a shorter clip")
                         target_frame = max(0, int(timestamp * fps + 1e-6))
-                        if not capture.set(cv2.CAP_PROP_POS_FRAMES, target_frame):
-                            capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
-                        ok, bgr = capture.read()
-                        if not ok or bgr is None:
-                            capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
+                        if 0 <= target_frame - current_frame <= 90:
+                            while current_frame < target_frame and capture.grab():
+                                current_frame += 1
                             ok, bgr = capture.read()
+                            current_frame = current_frame + 1 if ok and bgr is not None else -1000
+                        else:
+                            if not capture.set(cv2.CAP_PROP_POS_FRAMES, target_frame):
+                                capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
+                            ok, bgr = capture.read()
+                            if not ok or bgr is None:
+                                capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
+                                ok, bgr = capture.read()
+                            current_frame = target_frame + 1 if ok and bgr is not None else -1000
                         if not ok or bgr is None:
                             continue
                         if time.monotonic() >= deadline:
