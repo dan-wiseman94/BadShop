@@ -39,6 +39,7 @@ test("the themed workspace transfers one layout draft and keeps the exact result
 
   await page.getByRole("button", { name: "Quick ideas", exact: true }).click();
   await expect(editor.getByLabel(/^Caption/).last()).toHaveValue("The inspector can finish it.");
+  await expect(page.getByAltText("Uncommitted joke preview")).toBeVisible();
   expect((await emptyCore.call("session.get") as Session).document_revision).toBe(original.document_revision);
   await editor.getByRole("button", { name: "Apply changes", exact: true }).click();
   await expect.poll(async () => (await emptyCore.call("session.get") as Session).steps[0].params.title).toBe("Same draft in both modes");
