@@ -18,6 +18,8 @@ jobs:
   security:
     needs: prepare
     uses: ./.github/workflows/security.yml
+    with:
+      full: true
   core:
     needs: prepare
     uses: ./.github/workflows/core.yml

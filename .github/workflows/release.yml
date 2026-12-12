@@ -16,6 +16,8 @@ jobs:
   security:
     needs: source
     uses: ./.github/workflows/security.yml
+    with:
+      full: true
   core:
     needs: source
     uses: ./.github/workflows/core.yml

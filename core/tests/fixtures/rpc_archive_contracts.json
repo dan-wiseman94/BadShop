@@ -1,0 +1,19 @@
+{
+  "rpc": [
+    {"name": "untrusted-user-method", "actors": "user", "actor": "agent:test", "error": -32001},
+    {"name": "trusted-user-method", "actors": "user", "actor": "user", "error": null},
+    {"name": "updater-user-method", "actors": "user", "actor": "updater", "error": -32001},
+    {"name": "updater-any-method", "actors": "any", "actor": "updater", "error": -32001},
+    {"name": "updater-own-method", "actors": "updater", "actor": "updater", "error": null},
+    {"name": "untrusted-updater-method", "actors": "updater", "actor": "cli:codex", "error": -32001},
+    {"name": "malformed-operation", "actors": "user", "actor": "user", "fields": {"operation_id": "bad-id"}, "error": -32602},
+    {"name": "array-params", "actors": "user", "actor": "user", "fields": {"params": []}, "error": -32602},
+    {"name": "batch", "actors": "user", "actor": "user", "batch": true, "error": -32600}
+  ],
+  "archive": [
+    {"name": "exact-limits", "exceeded": null},
+    {"name": "archive-one-over", "exceeded": "archive_bytes"},
+    {"name": "directory-one-over", "exceeded": "directory_bytes"},
+    {"name": "members-one-over", "exceeded": "members"}
+  ]
+}

@@ -142,8 +142,15 @@ uv run --locked --group mutation mutmut export-cicd-stats
 Use `mutmut show <mutant-id>` to inspect a surviving change and
 `mutmut run <mutant-id>` to retest it. A survivor can reveal a missing
 assertion or an equivalent change. Review survivors, uncovered mutants, and
-timeouts separately. The manual **Core mutation testing** Actions workflow
-uploads the run log, per-mutant results, and JSON summary without a score gate.
+timeouts separately. The `mutation` job in `dependency-check.yml` runs weekly and
+on manual dispatch unless you clear the `mutation` input. It uploads the run log,
+per-mutant results and JSON summary without a score gate.
+
+The protected fixture `core/tests/fixtures/rpc_archive_contracts.json` defines
+dispatcher and ZIP preflight boundaries. Run `core/tests/test_data_contracts.py`
+for these rows and the 400-member archive and 250-step timeline budget. The
+`rpc-actor-guard` and `archive-directory-limit` [negative controls](diff-review.md)
+verify that removing the corresponding guard breaks the expected contract.
 
 ## A private desktop for automation
 
@@ -338,12 +345,17 @@ belongs in that destination, not in repository history.
 
 ## CI selection
 
-change-scope.yml uses scripts/ci_scope.py: Markdown docs and skill text skip app jobs,
+`core.yml` and `desktop.yml` each run `scripts/ci_scope.py`. Markdown docs and skill text skip app jobs,
 test-only changes select the affected layer, and unknown/shared inputs select broad
 coverage. Manual dispatch requests all core and desktop checks. Pushing a `v*`
 tag starts the installer build and smoke-test matrix, which covers the packaged
 WebKit renderer. `core-result` and `desktop-result` report the selected checks
 and intentional skips.
+
+The required `audit` job in `security.yml` uploads `artifacts/security/skipped.json`
+when a PR diff confirms no changes to manifests, locks, Rust advisory inputs or
+the security workflow. A failed diff runs all three audits, as do main pushes,
+weekly runs, reusable workflow calls and manual dispatches.
 
 ## Preventing code bloat
 
@@ -389,10 +401,12 @@ uv run --project core --no-sync python scripts/maintenance_report.py --base orig
 uv run --project core --no-sync python scripts/maintenance_tests.py
 ```
 
-The maintenance workflow runs on PRs and main pushes. It blocks on import contracts,
+The maintenance workflow runs on PRs, main pushes, weekly and on manual dispatch.
+Every run publishes the growth and safeguard report and blocks on import contracts,
 Ruff, high-confidence Vulture findings, and Knip's unused files/dependencies or broken
-imports. Export/type candidates and lower-confidence Python findings remain advisory
-in the job summary and retained artifacts. A tool failure is not a clean result.
+imports. Only weekly and manual runs publish advisory Knip Markdown reports
+and Vulture candidates at 60% confidence in the job summary and artifacts.
+A tool failure is not a clean result.
 Knip recognizes Vite, Vitest and Playwright entry points. `tailwindcss` is imported
 by `app/src/style.css`, which Knip does not resolve here. The other narrow exception,
 `@rjsf/validator-ajv8` 6.11.0, is a development dependency required by the static
