@@ -19,7 +19,10 @@ from badshop.engine.errors import EngineError
 from badshop.server.app import CoreApp
 from badshop.server.lease import runtime_lease
 from badshop.server.settings import load_settings
-from badshop.server.ws import bound_port, serve
+from badshop.server.ws import bound_port, parse_allowed_origins, serve
+
+
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
 def _port(text: str) -> int:
@@ -34,8 +37,17 @@ def build_parser() -> argparse.ArgumentParser:
                                 "agent, served to the app over a local WebSocket.")
     p.add_argument("--version", action="version", version=f"badshop-core {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("serve", help="serve the local API; the first stdout line is the port and token")
-    s.add_argument("--port", type=_port, default=0, help="port on 127.0.0.1 (default: a free one)")
+    s = sub.add_parser("serve", help="serve the WebSocket API and /healthz")
+    s.add_argument("--hosted", action="store_true",
+                   default=os.getenv("BADSHOP_HOSTED", "").strip().lower() in {"1", "true", "yes"},
+                   help="read server defaults from the hosting environment")
+    s.add_argument("--host")
+    s.add_argument("--port", type=_port)
+    s.add_argument("--token", help="required for non-loopback hosts")
+    s.add_argument("--allowed-origin", action="append", default=[],
+                   help="allow this exact browser origin (repeatable)")
+    s.add_argument("--no-stdin-eof", action="store_true",
+                   help="keep serving after stdin closes")
     m = sub.add_parser("mcp", help="serve CLI-scoped MCP tools over stdio")
     m.add_argument("--connect", required=True)
     credential = m.add_mutually_exclusive_group()
@@ -140,28 +152,34 @@ def _stop_at_stdin_eof(stop: asyncio.Event) -> None:
     threading.Thread(target=wait_for_eof, name="badshop-stdin", daemon=True).start()
 
 
-async def _serve(port: int) -> int:
+async def _serve(host: str, port: int, token: str, allowed_origins: list[str], no_stdin_eof: bool) -> int:
     from badshop.session import scratch
     await asyncio.to_thread(scratch.collect)
     # Bind before the app exists: CoreApp sets the last run's autosave aside for its restore offer as soon
     # as it is made (Task 12), and a start that can't listen must leave it for the next one to offer.
     try:
-        listener = socket.create_server(("127.0.0.1", port))
+        listener = socket.create_server((host, port), family=socket.AF_INET6 if ":" in host else socket.AF_INET,
+                                        dualstack_ipv6=host == "::" and socket.has_dualstack_ipv6())
     except OSError as e:
-        print(f"badshop-core: can't listen on 127.0.0.1:{port} ({e.strerror or e})", file=sys.stderr)
+        print(f"badshop-core: can't listen on {host}:{port} ({e.strerror or e})", file=sys.stderr)
         return 1
-    token = secrets.token_urlsafe(32)
     try:
         app = CoreApp(load_settings())
-        server = await serve(app, token, sock=listener)  # from here on the server owns the socket
-        app.set_connection(f"ws://127.0.0.1:{bound_port(server)}", token)
+        server = await serve(app, token, sock=listener, allowed_origins=allowed_origins)
+        connect_host = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host
+        if ":" in connect_host:
+            connect_host = f"[{connect_host}]"
+        app.set_connection(f"ws://{connect_host}:{bound_port(server)}", token)
     except BaseException:
         listener.close()
         raise
     try:
         stop = _install_stop()  # before the handshake line: the shell may stop the core as soon as it reads it
-        _stop_at_stdin_eof(stop)  # ... or die without stopping it
-        print(json.dumps({"port": bound_port(server), "token": token}), flush=True)
+        if not no_stdin_eof:
+            _stop_at_stdin_eof(stop)
+        handshake = ({"port": bound_port(server), "token": token} if host in _LOOPBACK
+                     else {"host": host, "port": bound_port(server)})
+        print(json.dumps(handshake), flush=True)
         _stdout_to_stderr()
         await stop.wait()
     finally:
@@ -184,11 +202,27 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("the MCP bridge requires BADSHOP_MCP_TOKEN or an explicit credential")
         asyncio.run(run_stdio(a.connect, credential, a.actor, heartbeat_s=a.heartbeat_seconds))
         return 0
+    env = os.environ if a.hosted else {}
+    if a.token is None:
+        a.token = env.get("BADSHOP_TOKEN")
+    os.environ.pop("BADSHOP_TOKEN", None)  # Never inherited by workers or providers.
+    if a.host is None:
+        a.host = env.get("BADSHOP_HOST") or "127.0.0.1"
+    if a.host not in _LOOPBACK and not (a.token or "").strip():
+        parser.error("non-loopback hosts require an explicit --token or hosted BADSHOP_TOKEN")
+    a.no_stdin_eof |= env.get("BADSHOP_NO_STDIN_EOF", "").strip().lower() in {"1", "true", "yes"}
+    configured = [o for o in env.get("BADSHOP_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+    try:
+        if a.port is None:
+            a.port = _port(env.get("PORT") or env.get("BADSHOP_PORT") or "0")
+        origins = parse_allowed_origins([*configured, *a.allowed_origin])
+    except (argparse.ArgumentTypeError, ValueError) as error:
+        parser.error(str(error))
     try:
         # Acquire before CoreApp claims recovery or loads mutable settings. Hold until
         # its final autosave and worker cleanup finish, including startup failures.
         with runtime_lease():
-            return asyncio.run(_serve(a.port))
+            return asyncio.run(_serve(a.host, a.port, a.token or secrets.token_urlsafe(32), origins, a.no_stdin_eof))
     except EngineError as e:
         print(f"badshop-core: {e.message}\nhint: {e.hint}", file=sys.stderr)
         return 1

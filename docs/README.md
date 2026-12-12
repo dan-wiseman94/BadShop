@@ -14,6 +14,7 @@ controls; see [compatibility](compatibility.md) and the release's notes.
 | Make something without configuring AI | [Your first Quick idea](tutorials/first-shitpost.md) |
 | Reuse characters, remix a joke or play together | [Playful workflows](playful-workflows.md) |
 | Choose an installer | [Downloads](downloads.md) |
+| Host the browser frontend and a private core | [Hosting](hosting.md) |
 | Change an effect and keep editing later | [Manual tools, replay and projects](tutorials/edit-and-replay.md) |
 | Preview corrections, pin settings or undo an AI turn | [Manual corrections](manual-controls.md) |
 | Have an assistant propose edits I can approve | [Guide an AI art director](tutorials/art-director.md) |

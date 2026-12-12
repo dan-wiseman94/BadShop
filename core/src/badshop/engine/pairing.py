@@ -4,7 +4,6 @@ import math
 from pathlib import PurePath
 from typing import Literal
 
-import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from pydantic import Field
@@ -27,6 +26,8 @@ class PairImagesParams(Params):
 
 def _faces(image):
     """Bundled detector, no download, no identity/expression/orientation inference."""
+    import cv2
+
     factor = min(1.0, 400 / max(image.size))
     small = image.convert("L").resize((max(1, round(image.width * factor)),
                                         max(1, round(image.height * factor))), Image.Resampling.NEAREST)

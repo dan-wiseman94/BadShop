@@ -1,12 +1,13 @@
 """Cutouts: a box with its background knocked out, a hard oval, or a plain rectangle, ported from
 reference/badshop.py."""
 
-from typing import Annotated, ClassVar, Literal
+import os
+from typing import Annotated, ClassVar, Literal, cast, get_args
 
 from PIL import Image, ImageDraw, ImageFilter
 from pydantic import Field
 
-from badshop.engine import manifest
+from badshop.engine import assets, manifest
 from badshop.engine.common import check_size, clamp_box, has_alpha, rgb, to_rgb
 from badshop.engine.errors import EngineError
 from badshop.engine.result import EngineResult, Output
@@ -16,11 +17,20 @@ Polygon = Annotated[list[Point], Field(min_length=3, max_length=100)]
 
 # Model -> weights licence -> upstream source (checked 2026-09-26; rembg's own code is MIT):
 #   u2net            -> Apache-2.0 -> https://github.com/xuebinqin/U-2-Net
+#   u2netp, silueta  -> Apache-2.0 -> U²-Net derivatives via rembg v0.0.0 (2026-12-11)
 #   u2net_human_seg  -> Apache-2.0 -> https://github.com/xuebinqin/U-2-Net
 #   isnet-anime      -> Apache-2.0 -> https://github.com/SkyTNT/anime-segmentation
 #   birefnet-general -> MIT        -> https://github.com/ZhengPeng7/BiRefNet
 # Never rembg's own default, bria-rmbg (BRIA licence: commercial use needs a paid agreement).
-RembgModel = Literal["u2net", "u2net_human_seg", "isnet-anime", "birefnet-general"]
+RembgModel = Literal["u2net", "u2netp", "silueta", "u2net_human_seg", "isnet-anime", "birefnet-general"]
+
+
+def default_cutout_model() -> RembgModel:
+    model = os.environ.get("BADSHOP_DEFAULT_CUTOUT_MODEL") or "u2net"
+    choices = get_args(RembgModel)
+    if model not in choices:
+        raise ValueError(f"BADSHOP_DEFAULT_CUTOUT_MODEL must be one of {', '.join(choices)}")
+    return cast(RembgModel, model)
 
 _SESSIONS: dict[str, object] = {}  # model -> rembg session; at most one, kept until another model is used
 
@@ -35,8 +45,9 @@ def rembg_session(model: str) -> object:
         return session
     drop_sessions()  # free the other model before loading this one
     try:
-        manifest.ensure_rembg_model(model)  # points rembg at the verified cache before importing it
+        assets.configure_rembg()  # points rembg at the verified cache before importing it
         from rembg import new_session
+        manifest.ensure_rembg_model(model)
     except ImportError:
         raise EngineError("rembg is not installed", hint='pip install "rembg[cpu]", or use no_ai') from None
     except EngineError as e:  # the download failed: same message as any asset download, plus no_ai
@@ -73,7 +84,10 @@ class CutoutParams(Params):
     POSITIONAL: ClassVar = ("image",)
     image: ImageRef = Field(description="image to cut from")
     box: Box | None = Field(None, description="rectangle to cut, pixel coords; omit to use the whole image")
-    model: RembgModel = Field("u2net", description="background remover: u2net (default, fast), "
+    model: RembgModel = Field(default_factory=default_cutout_model,
+                              json_schema_extra=lambda schema: schema.update(default=default_cutout_model()),
+                              description="background remover: u2net (usual default), u2netp (lightweight), "
+                              "silueta (compact), "
                               "u2net_human_seg (people), isnet-anime (cartoons), birefnet-general (cleaner)")
     threshold: int = Field(128, ge=0, le=255, description="alpha cutoff 0-255")
     grow: int = Field(0, ge=0, le=50, description="dilate the mask N px to drag in a halo of old background")

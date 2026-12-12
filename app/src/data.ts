@@ -2,7 +2,7 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from 'react';
 import type { BinaryArtifact } from './mediaWire';
 import { useStream } from './stream';
-import { rpc, RpcError } from "./rpc";
+import { deriveHealthUrl, resolveCoreWsUrl, rpc, RpcError } from "./rpc";
 import { useUI, showError } from "./store";
 import { getConnection, onCoreStatus } from "./native";
 import { WIRE_SCHEMAS } from './wire.generated';
@@ -351,41 +351,76 @@ export function applyCoreEvent({ method, params, context }: CoreEvent) {
   if (method === "step.finished" || method === "step.deleted")
     void queries.invalidateQueries({ queryKey: ["sources.status"] });
 }
+export const WAKEUP_BANNER_DELAY_MS = 2500;
+
 export function startCore() {
   let disposed = false;
   let reconnect: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
   let generation = 0;
   let current: Connection | undefined;
+  let currentInstanceId: string | undefined;
   let failed = false;
   let recovering = false;
+  let hosted = false;
+  let probe: AbortController | undefined;
+  let banner: ReturnType<typeof setTimeout> | undefined;
+  const clearWakeup = () => {
+    clearTimeout(banner);
+    banner = undefined;
+    if (useUI.getState().waking) useUI.getState().set({ waking: false });
+  };
   const schedule = () => {
     if (disposed || failed || reconnect) return;
-    if (++attempt > 3) return;
+    if (attempt >= (hosted ? 6 : 3)) return;
+    ++attempt;
     reconnect = setTimeout(() => {
       reconnect = undefined;
       void connect();
-    }, 750 * attempt);
+    }, (hosted ? 1000 : 750) * attempt);
   };
   const connect = async (supplied?: Connection) => {
     const thisGeneration = ++generation;
+    probe?.abort();
     clearTimeout(reconnect);
     reconnect = undefined;
     try {
       const next = supplied ?? (await getConnection());
       if (disposed || thisGeneration !== generation) return;
-      const restarted =
+      const endpointChanged =
         !!current &&
-        (current.port !== next.port || current.token !== next.token);
-      if (!restarted && current && useUI.getState().status === "ready") return;
-      recovering = restarted;
+        (current.url !== next.url || current.port !== next.port || current.token !== next.token);
+      if (!endpointChanged && current && useUI.getState().status === "ready") return;
+      recovering = !!current;
       useUI.getState().set({ logPath: next.log_path });
+      hosted = !!next.hosted;
+      if (hosted) {
+        useUI.getState().set({ status: "connecting" });
+        if (banner === undefined)
+          banner = setTimeout(() => useUI.getState().set({ waking: true }), WAKEUP_BANNER_DELAY_MS);
+        const healthUrl = deriveHealthUrl(resolveCoreWsUrl(next));
+        if (!healthUrl) throw new Error("Invalid hosted core health URL.");
+        const controller = new AbortController();
+        probe = controller;
+        const timeout = setTimeout(() => controller.abort(), 30_000);
+        try {
+          const response = await fetch(healthUrl, { cache: "no-store", signal: controller.signal });
+          if (!response.ok) throw new Error(`Processing server health check returned HTTP ${response.status}.`);
+        } finally {
+          clearTimeout(timeout);
+          if (probe === controller) probe = undefined;
+        }
+        if (disposed || thisGeneration !== generation) return;
+      } else clearWakeup();
       await rpc.connect(next);
       if (disposed || thisGeneration !== generation) return;
+      const restarted = endpointChanged ||
+        (!!current && !!currentInstanceId && !!rpc.coreInstanceId && currentInstanceId !== rpc.coreInstanceId);
       if (restarted) {
         // Keep the previous document and its drafts until recovery has an outcome.
         // Publishing the new core's empty startup session would discard attachments.
         const session = await rpc.request("session.get");
+        if (disposed || thisGeneration !== generation) return;
         const previous = queries.getQueryData<Session>(["session.get"]);
         if (!session.restorable && previous && !isPristineSession(previous))
           throw new Error(
@@ -398,9 +433,11 @@ export function startCore() {
         acceptSessionReplacement(recovered, true);
       }
       current = next;
+      currentInstanceId = rpc.coreInstanceId;
       attempt = 0;
       failed = false;
       recovering = false;
+      clearWakeup();
       useUI.getState().set({ status: "ready" });
       useStream.setState({ text: '', context: undefined });
       queries.setQueryData<Session>(["session.get"], (old) =>
@@ -410,14 +447,18 @@ export function startCore() {
     } catch (error) {
       if (disposed || thisGeneration !== generation) return;
       recovering = false;
-      useUI.getState().set({ status: "disconnected" });
       schedule();
-      if (attempt > 3) showError(error);
+      useUI.getState().set({ status: hosted ? (reconnect ? "connecting" : "failed") : "disconnected" });
+      if (!reconnect) {
+        clearWakeup();
+        showError(error);
+      }
     }
   };
   const offStatus = rpc.onStatus((status) => {
     if (disposed || failed) return;
     if (status === "ready" && recovering) return;
+    if (status === "ready") clearWakeup();
     useUI.getState().set({ status });
     if (status === "disconnected") schedule();
   });
@@ -430,7 +471,10 @@ export function startCore() {
       void connect(event);
     } else if (event.state === "failed") {
       failed = true;
+      currentInstanceId = undefined;
       ++generation;
+      probe?.abort();
+      clearWakeup();
       clearTimeout(reconnect);
       reconnect = undefined;
       rpc.disconnect();
@@ -442,7 +486,10 @@ export function startCore() {
   void connect();
   return () => {
     disposed = true;
+    currentInstanceId = undefined;
     ++generation;
+    probe?.abort();
+    clearWakeup();
     clearTimeout(reconnect);
     offStatus();
     offEvents();

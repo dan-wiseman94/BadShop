@@ -506,6 +506,8 @@ export default function App() {
     setWelcome(false);
   };
   const disconnected = ui.status === "failed" || ui.status === "disconnected";
+  const wakeupMessage = ui.waking && ui.status !== "ready" && ui.status !== "failed"
+    ? "Waking up processing server…" : null;
   return (
     <div
       className="app"
@@ -749,6 +751,7 @@ export default function App() {
           setImportedImage({ id, generation: useUI.getState().documentGeneration });
           setImportOpen(false);
         }} />}
+      {wakeupMessage && <div className="wakeup-notice" role="status" aria-live="polite">{wakeupMessage}</div>}
       {importProgress && <div className="restore-banner" role="status">
         <span>Imported or queued {importProgress.completed} of {importProgress.total} files.</span>
         <button onClick={() => { cancelImports.current = true; }}>Stop after current file</button>
@@ -1002,11 +1005,11 @@ export default function App() {
           {session?.steps.length ?? 0} steps / {Object.keys(session?.artifacts ?? {}).length ?? 0} images
         </span>
         <span>
-          {session?.turn_running
+          {wakeupMessage ?? (session?.turn_running
             ? "Agent working"
             : ui.status === "ready"
               ? "Connected"
-              : "Starting core…"}
+              : "Starting core…")}
         </span>
       </footer>
       {newSessionOpen && !documents.pending && (

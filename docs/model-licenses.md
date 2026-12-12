@@ -3,11 +3,13 @@
 The app explicitly selects a model for background removal; it never uses rembg's default
 model selection. No generative image model is used. Models are downloaded on demand,
 not embedded in installers. The exact files, sizes and published hashes live in
-`core/src/badshop/engine/manifest.py`. The four rembg SHA-256 values were independently measured
+`core/src/badshop/engine/manifest.py`. The original four rembg SHA-256 values were independently measured
 on November 7, 2026 from bytes matching the existing upstream MD5 and exact-size pins. They are
 BadShop's recorded integrity pins, not newly published upstream signatures. Both hashes are checked.
 
-Reviewed against upstream sources on 2026-10-31:
+The lightweight u2netp and compact silueta checkpoints are U²-Net derivatives under Apache-2.0.
+Their SHA-256 pins were measured on 2026-12-11 against the MD5 and byte sizes of the
+[rembg v0.0.0 release assets](https://github.com/danielgatis/rembg/releases/tag/v0.0.0).
 
 | Asset | Upstream terms/source | Distribution in badshop |
 |---|---|---|

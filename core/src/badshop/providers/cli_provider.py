@@ -86,6 +86,7 @@ def find_executable(cli: str, executable: str | None = None) -> str | None:
 def _cli_env(executable: str) -> dict[str, str]:
     env = dict(os.environ)
     env.pop("BADSHOP_MCP_TOKEN", None)  # An independent MCP bridge owns this credential.
+    env.pop("BADSHOP_TOKEN", None)
     # Launch scripts can depend on a sibling runtime or Homebrew Node even when
     # the executable itself was found by absolute path. Keep the user's PATH first.
     folders = [Path(executable).parent, *_cli_folders()]

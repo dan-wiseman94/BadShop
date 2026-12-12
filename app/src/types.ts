@@ -100,7 +100,9 @@ export interface Asset {
   present: boolean;
 }
 export interface Connection {
-  port: number;
+  port?: number;
+  url?: string;
+  hosted?: boolean;
   token: string;
   log_path?: string;
 }

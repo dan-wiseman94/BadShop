@@ -118,7 +118,8 @@ register(ToolSpec(
     summary="crop a box and remove its background with hard edges",
     description=("Cut a piece out of an image. box is X1 Y1 X2 Y2; for a head use find's head box, generous "
                  "and cut across the neck. The background remover keeps the subject with a hard, jagged edge "
-                 "on purpose. model=u2net_human_seg for people, isnet-anime for cartoons. oval=true cuts a "
+                 "on purpose. Models include u2netp (lightweight), silueta (compact), u2net_human_seg for "
+                 "people and isnet-anime for cartoons. oval=true cuts a "
                  "hard ellipse instead (face-only swap: use find's oval box). no_ai=true keeps the plain "
                  "rectangle. sticker=N adds a flat outline. If `opaque` is tiny, the box missed the subject."),
 ))
