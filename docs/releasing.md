@@ -251,7 +251,12 @@ asset set. Candidate metadata, license reports and SBOMs are included in those c
 
        python packaging/release_gate.py template artifacts/verification/candidate vX.Y.Z --output packaging/release-acceptance/vX.Y.Z.json
 
-   Use the immutable nightly tag in both positions for a nightly candidate.
+   Use the immutable nightly tag in both positions for a nightly candidate. Keep the
+   generated track, run ID, attempt, source SHA and `SHA256SUMS` digest with the record.
+   Promotion checks linked same-repository Actions runs for both platform checks and
+   individual package license decisions, including explicit attempts. A successful run
+   alone cannot establish what a manual reviewer tested. Retain a small evidence summary
+   identifying the exact tested bytes and target; review external evidence separately.
 3. Perform the platform checks below. Fill every generated entry with the actual result
    and a retained HTTPS evidence link, and set `reviewed_by` to the maintainer's GitHub
    login. Platform results must be `passed`; license resolutions must be `approved`.

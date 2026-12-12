@@ -583,11 +583,11 @@ def discover(p: DiscoverParams, reference=None) -> EngineResult:
                 hits.append(group[i])
                 seen.add(group[i]["url"])
     def allowed(hit):
-        license = (hit['source'].get('license') or '').lower()
+        raw_license = hit['source'].get('license') or ''
         if p.rights == 'known':
-            return bool(license)
+            return bool(raw_license.strip())
         if p.rights == 'public-domain':
-            return 'cc0' in license or 'public domain' in license or 'publicdomain' in license
+            return is_public_domain_license(raw_license)
         return True
     hits = [hit for hit in hits if allowed(hit)]
     # Chicago asks clients to fetch images serially. Keep its previews out of the concurrent pool.
@@ -673,3 +673,15 @@ def acquire(p: AcquireParams) -> EngineResult:
     result.data["sources"][0] = sources.provenance(p.source_kind, existing["url"],
         page=page or existing.get("page"), title=p.title, license=p.license, creator=p.creator)
     return result
+
+
+def is_public_domain_license(raw: str | None) -> bool:
+    """Accept complete, affirmative labels, not keywords in ambiguous rights prose."""
+    label = " ".join((raw or "").casefold().split())
+    if re.fullmatch(r"https?://(?:www\.)?creativecommons\.org/publicdomain/(?:zero|mark)/1\.0/?", label):
+        return True
+    label = " ".join(re.sub(r"[-_]+", " ", label).split())
+    return bool(re.fullmatch(
+        r"(?:cc0(?: 1\.0)?(?: universal)?|pdm(?: 1\.0)?|public ?domain(?: mark(?: 1\.0)?)?"
+        r"|no known copyright(?: restrictions)?|no copyright)", label,
+    ))

@@ -33,6 +33,12 @@ class CompletionInfo(BaseModel):
     duration_ms: float = Field(ge=0)
     request_bytes: int = Field(ge=0)
     omitted_turns: int = Field(default=0, ge=0)
+    turn_requests: int = Field(default=1, ge=1)
+    turn_duration_ms: float | None = Field(default=None, ge=0)
+    turn_input_tokens: int | None = Field(default=None, ge=0)
+    turn_output_tokens: int | None = Field(default=None, ge=0)
+    turn_missing_usage: int = Field(default=0, ge=0)
+    turn_request_bytes: int | None = Field(default=None, ge=0)
 
 
 class ConversationEntry(BaseModel):

@@ -9,7 +9,7 @@ import json
 from contextvars import ContextVar
 from badshop.engine.errors import EngineError
 
-METHODS = frozenset({'artifacts.get', 'artifacts.frame'})
+METHODS = frozenset({'artifacts.get', 'artifacts.frame', 'session.download', 'remix.download'})
 MAX_BYTES = 64 * 2**20
 MAX_HEADER = 2**20
 BINARY_ARTIFACTS = ContextVar('binary_artifacts', default=False)

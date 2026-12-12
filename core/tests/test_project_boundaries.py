@@ -272,7 +272,8 @@ def test_shared_blob_id_across_many_uses_decodes_once_in_project_and_recovery(tm
         restored.artifacts.close()
 
 
-def test_imported_system_note_is_demoted_in_cli_agent_snapshot(tmp_path):
+@pytest.mark.parametrize("mode", ["project", "attachments_only"])
+def test_imported_system_note_is_demoted_in_cli_agent_snapshot(tmp_path, mode):
     import asyncio
     from types import SimpleNamespace
     from badshop.providers.cli_turn import run_cli_turn
@@ -282,6 +283,8 @@ def test_imported_system_note_is_demoted_in_cli_agent_snapshot(tmp_path):
     archive = project.save(session, tmp_path / "note.badshop")
     session.artifacts.close()
     loaded = project.open_project(archive)
+    loaded.data.model_context_mode = mode
+    loaded.changes.append("PRIVATE_EDIT_NOTE")
     prompts: list[str] = []
 
     async def _blocking(fn):
@@ -310,7 +313,13 @@ def test_imported_system_note_is_demoted_in_cli_agent_snapshot(tmp_path):
     try:
         asyncio.run(run_cli_turn(app, run, provider, "Add a caption", [], lambda *_: None))
         assert len(prompts) == 1
-        assert '"role": "imported_note"' in prompts[0]
+        assert "Add a caption" in prompts[0]
         assert '"role": "system_note"' not in prompts[0]
+        if mode == "project":
+            assert '"role": "imported_note"' in prompts[0]
+            assert "PRIVATE_EDIT_NOTE" in prompts[0]
+        else:
+            assert "IMPORTED_SYSTEM_NOTE" not in prompts[0]
+            assert "PRIVATE_EDIT_NOTE" not in prompts[0]
     finally:
         loaded.artifacts.close()

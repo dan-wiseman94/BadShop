@@ -34,7 +34,25 @@ VITE_BADSHOP_CORE_URL=wss://core.example.org pnpm --dir app build
 
 Publish `app/dist` and open `https://badshop.pages.dev/#core_token=YOUR_TOKEN` privately. The browser removes the token from the address bar and keeps it in session storage for that core in the current tab. Keep the token out of frontend build variables, query strings and published links. On a cold start, the frontend probes `/healthz` and can display “Waking up processing server…” while connecting.
 
-The first connection requires the fragment unless the tab already has a token for that endpoint. On reconnect, a new core instance triggers autosave recovery even if the URL and token are unchanged. If no autosave is available for an existing document, the browser keeps the previous session and drafts in the window and reports the failure after retries.
+The first connection requires the fragment unless the tab already has a token for that endpoint. On reconnect, a new core instance triggers autosave recovery even if the URL and token are unchanged. If no autosave is available for an existing document, the browser keeps the previous session and drafts in the window, offers in-place **Reconnect** and draft copying without reloading the page, and lets operators clear stored credentials via **Settings → Storage → Disconnect & forget server token**.
+
+With `BADSHOP_HOSTED=1` or `badshop-core serve --hosted`, **Share → Download image**
+transfers the selected file to your browser. For an animation, **Download original**
+keeps the animation; copying a frame does not. **Download credits** saves a separate
+JSON file. Check the source fields before sending it to anyone else.
+
+Use **Download project** for a private backup or **Download editable remix** for the
+selected picture and its dependencies. **Upload project…** opens a browser file on
+the server. Project transfers are limited to 47 MiB per archive. For larger projects,
+use the desktop app or share the finished image. A browser download can be blocked
+or cancelled. The server cannot see whether the browser saved it, so a download
+does not clear the unsaved marker. When switching projects, check the downloaded
+file before selecting **I saved the download — continue**.
+
+**Save project on server** writes a new named `.badshop` file in the server output
+folder. With recent history enabled, reopen it from **Projects**. **Save image on
+server** writes the selected image there instead of downloading it. Both are server
+files, not browser backups: mount persistent storage or download a separate copy.
 
 ## Choose a host
 

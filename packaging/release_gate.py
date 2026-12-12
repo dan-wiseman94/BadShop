@@ -139,7 +139,8 @@ def verify_assets(root, repository, tag):
 def acceptance_template(root, repository, tag):
     value, reviews = verify_assets(root, repository, tag)
     pending = {"result": "pending", "evidence": ""}
-    return {"schema": 1, "tag": tag, "source_sha": value["source_sha"],
+    return {"schema": 1, "tag": tag, "track": value["track"], "source_sha": value["source_sha"],
+            "run_id": value["run_id"], "run_attempt": value["run_attempt"],
             "sha256sums": sha256(root / "SHA256SUMS"), "reviewed_by": "",
             "platforms": {label: {check: dict(pending) for check in checks}
                           for label, checks in PLATFORM_CHECKS.items()},
@@ -153,6 +154,9 @@ def verify_acceptance(root, repository, tag, acceptance):
                 "sha256sums": sha256(root / "SHA256SUMS")}
     if any(acceptance.get(key) != content for key, content in expected.items()):
         raise ValueError("Acceptance does not identify these candidate bytes")
+    for bound_key in ("track", "run_id", "run_attempt"):
+        if bound_key in acceptance and acceptance[bound_key] != value[bound_key]:
+            raise ValueError(f"Acceptance {bound_key} does not match candidate build identity")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", acceptance.get("reviewed_by", "")):
         raise ValueError("Acceptance requires the reviewer's GitHub login")
 
@@ -160,6 +164,8 @@ def verify_acceptance(root, repository, tag, acceptance):
         url = urlparse(row.get("evidence", ""))
         if row.get("result") not in allowed or url.scheme != "https" or not url.netloc or not url.path.strip("/"):
             raise ValueError(f"Missing passing evidence: {label}")
+        if "evidence_sha256" in row and not re.fullmatch(r"[0-9a-f]{64}", str(row["evidence_sha256"])):
+            raise ValueError(f"Invalid evidence digest: {label}")
 
     if set(acceptance["platforms"]) != set(PLATFORM_CHECKS):
         raise ValueError("Acceptance must cover every supported platform")
@@ -211,7 +217,7 @@ def verify_source(repository, source):
             raise ValueError(f"Source lacks a successful main run: {workflow}")
 
 
-def verify_github(root, repository, value):
+def verify_github(root, repository, value, acceptance=None):
     """Do not execute code from the candidate; current main owns promotion policy."""
     source, tag = value["source_sha"], value["tag"]
     verify_source(repository, source)
@@ -221,6 +227,32 @@ def verify_github(root, repository, value):
             "head_sha": source, "path": f".github/workflows/{workflow}",
             "status": "completed", "conclusion": "success", "run_attempt": value["run_attempt"]}.items()):
         raise ValueError("Candidate build run did not pass for this source and attempt")
+    if acceptance:
+        checked_runs = set()
+        path_pattern = re.compile(rf"^/{re.escape(repository)}/actions/runs/([1-9][0-9]*)(?:/attempts/([1-9][0-9]*))?(?:/.*)?$")
+        evidence_groups = [*acceptance["platforms"].values(), *acceptance["licenses"].values()]
+        for checks in evidence_groups:
+            if not isinstance(checks, dict):
+                continue
+            for row in checks.values():
+                if not isinstance(row, dict):
+                    continue
+                parsed = urlparse(str(row.get("evidence", "")))
+                if parsed.scheme != "https" or parsed.netloc != "github.com":
+                    continue
+                matched = path_pattern.match(parsed.path)
+                if not matched:
+                    continue
+                ev_run_id, ev_attempt = int(matched.group(1)), (int(matched.group(2)) if matched.group(2) else None)
+                key = (ev_run_id, ev_attempt)
+                if key in checked_runs:
+                    continue
+                checked_runs.add(key)
+                endpoint = (f"repos/{repository}/actions/runs/{ev_run_id}/attempts/{ev_attempt}"
+                            if ev_attempt else f"repos/{repository}/actions/runs/{ev_run_id}")
+                ev_run = gh_json("api", endpoint)
+                if ev_run.get("status") != "completed" or ev_run.get("conclusion") != "success":
+                    raise ValueError(f"Acceptance evidence workflow run {ev_run_id} did not succeed")
     expected_branch = tag if value["track"] == "stable" else "main"
     events = ("push",) if value["track"] == "stable" else ("schedule", "workflow_dispatch")
     if run["head_branch"] != expected_branch or run["event"] not in events:
@@ -283,11 +315,12 @@ def main():
         write(args.output, acceptance_template(args.artifacts, args.repository, args.tag))
     else:
         acceptance_path = args.acceptance or ROOT / "packaging/release-acceptance" / f"{args.tag}.json"
-        value = verify_acceptance(args.artifacts, args.repository, args.tag, read(acceptance_path))
+        acceptance_record = read(acceptance_path)
+        value = verify_acceptance(args.artifacts, args.repository, args.tag, acceptance_record)
         if args.action == "publish":
             if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
                 raise ValueError("Publication must run through the main promotion workflow")
-            release = verify_github(args.artifacts, args.repository, value)
+            release = verify_github(args.artifacts, args.repository, value, acceptance_record)
             # A feed/upload failure may require a retry after the immutable release is public.
             # Revalidate everything, but never replace already-published bytes.
             if release["draft"]:

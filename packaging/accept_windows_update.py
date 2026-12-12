@@ -51,7 +51,8 @@ def upgrade(executable, candidate, root, output, fixture):
     baseline_summary = json.loads((output / 'summary.json').read_text())
     image_hash = baseline_summary['output_pixel_sha256']
     profile = root / 'update-webview'
-    summary = {'status': 'failed', 'checks': [], 'project_sha256_before': project_bytes}
+    checks: list[str] = []
+    summary = {'status': 'failed', 'checks': checks, 'project_sha256_before': project_bytes}
 
     def reopen(path, name, *, reject_future=False):
         reopened_profile = root / (name + '-webview')
@@ -91,10 +92,14 @@ def upgrade(executable, candidate, root, output, fixture):
                 page.get_by_role('button', name='Updates', exact=True).click()
                 # Isolate manual fault/retry checks from the baseline's startup
                 # timer, which can clear an error by checking again five seconds in.
+                version = json.loads((candidate / 'latest.json').read_text())['version']
                 page.get_by_role('checkbox', name='Automatically check for updates').uncheck()
+                track_select = page.get_by_label('Update track', exact=True)
+                if '-' in version and track_select.count() > 0:
+                    track_select.select_option('nightly')
+                    checks.append('selected nightly update track for prerelease candidate')
                 page.get_by_role('button', name='Check for updates', exact=True).click()
                 expect(page.get_by_text('Installed version: 0.4.3', exact=True)).to_be_visible()
-                version = json.loads((candidate / 'latest.json').read_text())['version']
                 expect(page.get_by_text(f'Version {version} is available.', exact=True)).to_be_visible()
                 button = page.get_by_role('button', name='Download & install update', exact=True)
                 button.click()

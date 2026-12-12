@@ -64,11 +64,13 @@ const cloudProviders = [
 export function ProfileEditor({
   initial,
   kind,
+  hostedMode = false,
   onSaved,
   onKindChange,
 }: {
   initial?: Profile;
   kind?: Profile["kind"];
+  hostedMode?: boolean;
   onKindChange?: (kind: Profile["kind"]) => void;
   onSaved: (profile: Profile) => void | Promise<void>;
 }) {
@@ -270,7 +272,7 @@ export function ProfileEditor({
               if (event.target.value === "environment" && !profile.api_key_env && !profile.api_base && cloudPreset)
                 update({ api_key_env: cloudPreset.keyEnv });
             }}
-            options={[["keychain", "OS keychain"] as const, ["environment", "Environment variable"] as const]}
+            options={[["keychain", hostedMode ? "Server secret store" : "OS keychain"] as const, ["environment", "Environment variable"] as const]}
           />
           {keyMode === "keychain" ? (
             <label>
@@ -281,7 +283,7 @@ export function ProfileEditor({
                 autoComplete="new-password"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
-                placeholder="Stored in your system keychain"
+                placeholder={hostedMode ? "Stored on the connected processing server" : "Stored in your system keychain"}
               />
             </label>
           ) : (
@@ -363,18 +365,25 @@ export function AssetRow({ asset, active = false }: { asset: Asset; active?: boo
   });
   const busy = manuallyCancellable || Boolean(progress?.active);
   const { data: session } = useSession();
+  const unverified = asset.present && asset.verified === false;
   return (
     <div className="asset-row">
       <div>
         <strong>{asset.label}</strong>
-        <span>{asset.present ? "Downloaded" : `About ${asset.approx_mb} MB`}</span>
+        <span>
+          {unverified
+            ? "Integrity check failed — re-download recommended"
+            : asset.present
+              ? (asset.verified ? "Downloaded · Verified" : "Downloaded")
+              : `About ${asset.approx_mb} MB`}
+        </span>
         {asset.name.includes("birefnet") && <span className="model-memory-note">{BIREFNET_MEMORY_NOTE}</span>}
         {busy && (
           <progress max={Number(progress?.total) || undefined} value={Number(progress?.done) || undefined} />
         )}{" "}
         {error && <span className="error-text">{error}</span>}
       </div>
-      {asset.present ? (
+      {asset.present && !unverified ? (
         <Check size={18} />
       ) : (
         <Button
@@ -383,6 +392,11 @@ export function AssetRow({ asset, active = false }: { asset: Asset; active?: boo
           label={
             busy ? (
               "Downloading…"
+            ) : unverified ? (
+              <>
+                <RefreshCw size={14} />
+                Re-download
+              </>
             ) : error ? (
               <>
                 <RefreshCw size={14} />
@@ -408,7 +422,7 @@ export function AssetRow({ asset, active = false }: { asset: Asset; active?: boo
 }
 const isLocalVision = (asset: Asset) => asset.name.startsWith("local-vision/");
 
-function LocalVisionDownload({ onLater, onReady }: { onLater?: () => void; onReady?: () => void }) {
+function LocalVisionDownload({ onLater, onReady, hostedMode = false }: { onLater?: () => void; onReady?: () => void; hostedMode?: boolean }) {
   const { data: assets, error, refetch } = useCoreQuery("assets.status");
   const { data: downloads } = useQuery<DownloadActivities>({
     queryKey: ["downloads"],
@@ -436,10 +450,11 @@ function LocalVisionDownload({ onLater, onReady }: { onLater?: () => void; onRea
 
   return (
     <div className="assets">
-      <h3>On-device AI</h3>
+      <h3>{hostedMode ? "Server-hosted AI" : "On-device AI"}</h3>
       <p className="muted">
-        Ask for basic photo edits like captions, filters, or laser eyes.
-        Your photos stay on this computer. No account or key needed.
+        {hostedMode
+          ? "Ask for basic photo edits like captions, filters, or laser eyes using a model hosted on the connected processing server. No separate AI API key needed; imported photos are processed on that server."
+          : "Ask for basic photo edits like captions, filters, or laser eyes. Your photos stay on this computer. No account or key needed."}
       </p>
       <p className="field-description">This downloads a model and its runtime once. It does not connect to a separate local model server. For a different model, add a provider in Settings → Providers.</p>
       {missing.some((asset) => asset.name.includes("cuda") || asset.name.includes("cudart")) && (
@@ -503,7 +518,7 @@ function LocalVisionDownload({ onLater, onReady }: { onLater?: () => void; onRea
   );
 }
 
-function Assets() {
+function Assets({ hostedMode = false }: { hostedMode?: boolean }) {
   const [downloading, setDownloading] = useState<string | null>(null);
   const { data: downloads } = useQuery<DownloadActivities>({
     queryKey: ["downloads"],
@@ -514,7 +529,9 @@ function Assets() {
   return (
     <div className="assets">
       <p className="muted">
-        Downloaded once, used on your computer. Missing assets download when first needed.
+        {hostedMode
+          ? "Downloaded once onto the connected processing server. Missing assets download when first needed."
+          : "Downloaded once, used on your computer. Missing assets download when first needed."}
       </p>
       {error && <p className="error-text">{error.message}</p>}
       <Button
@@ -541,7 +558,7 @@ function Assets() {
       {assets?.filter((asset) => !isLocalVision(asset)).map((asset) => (
         <AssetRow key={asset.name} asset={asset} active={downloading === asset.name} />
       ))}
-      <LocalVisionDownload />
+      <LocalVisionDownload hostedMode={hostedMode} />
     </div>
   );
 }
@@ -656,6 +673,7 @@ export function Settings({ updates, initialTab, onRestore }: {
                     <ProfileEditor
                       key={edit?.id ?? "new"}
                       initial={edit ?? undefined}
+                      hostedMode={Boolean(settings?.hosted_mode)}
                       onSaved={() => setEdit(undefined)}
                     />
                   </>
@@ -692,7 +710,7 @@ export function Settings({ updates, initialTab, onRestore }: {
                           <strong>{profile.label}</strong>
                           <span>
                             {profile.id === ON_DEVICE
-                              ? "Runs on this computer"
+                              ? (settings?.hosted_mode ? "Runs on the connected processing server" : "Runs on this computer")
                               : `${kindNames[profile.kind]} / ${profile.model || profile.cli}`}
                           </span>
 
@@ -953,14 +971,14 @@ export function Settings({ updates, initialTab, onRestore }: {
                 <SourceSettings />
               </div>
             )}
-            {tab === "assets" && <Assets />}
+            {tab === "assets" && <Assets hostedMode={Boolean(settings?.hosted_mode)} />}
           </div>
         </div>
       </section>
     </div>
   );
 }
-export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanced: () => void }) {
+export function Welcome({ onQuick, onAdvanced, onImportPicture }: { onQuick: () => void; onAdvanced: () => void; onImportPicture?: () => void }) {
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -971,6 +989,8 @@ export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanc
   const [editorVersion, setEditorVersion] = useState(0);
   const [kind, setKind] = useState<Profile["kind"]>("api");
   const { data: assets } = useCoreQuery("assets.status");
+  const { data: settings } = useCoreQuery("settings.get");
+  const hostedMode = Boolean(settings?.hosted_mode);
   const defaultCutout = assets?.find(
     (asset) => asset.name.startsWith("rembg/") && asset.label.includes("(the default)"),
   )?.name ?? "rembg/u2net.onnx";
@@ -1011,7 +1031,7 @@ export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanc
         </h2>
         <p>
           {step === 1
-            ? "Connect an AI to direct edits from your prompts. Watch each step and tweak the result."
+            ? "Drop in a picture, pick a quick format, or connect an AI art director. Real pixels and hard edges — never AI image generation."
             : step === 2
               ? "The model directs the edit. badshop changes the pixels. Choose the service you already use, then enter its connection details."
               : "Your provider is saved, but its connection has not been tested. Check it below, or continue and test it later in Settings → Providers."}
@@ -1019,8 +1039,27 @@ export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanc
         <ErrorNotice />
         {step === 1 ? (
           <>
+            <section className="welcome-alternatives" aria-labelledby="welcome-alternatives-label">
+              <h3 id="welcome-alternatives-label">Start with a picture or format</h3>
+              <div className="welcome-choices">
+                {onImportPicture && (
+                  <button autoFocus className="welcome-choice primary" aria-label="Start with my picture" onClick={onImportPicture}>
+                    <strong>Start with my picture</strong>
+                    <span>Open an image right away and pick formats or tools.</span>
+                  </button>
+                )}
+                <button className="welcome-choice" aria-label="Start with a quick idea" onClick={onQuick}>
+                  <strong>Start with a quick idea</strong>
+                  <span>Pick a format and add your caption.</span>
+                </button>
+                <button className="welcome-choice" aria-label="Edit a photo without AI" onClick={onAdvanced}>
+                  <strong>Edit a photo</strong>
+                  <span>Add captions, cutouts and effects by hand.</span>
+                </button>
+              </div>
+            </section>
             <details className="welcome-ai" open={aiExpanded} onToggle={e => setAIExpanded(e.currentTarget.open)}>
-              <summary className="primary">
+              <summary>
                 Connect AI
                 <ChevronDown size={20} aria-hidden="true" />
               </summary>
@@ -1043,7 +1082,7 @@ export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanc
                     <p>Or connect another provider below.</p>
                   </div>
                 )}
-                <LocalVisionDownload onLater={onQuick} onReady={() => { if (active.current) onAdvanced(); }} />
+                <LocalVisionDownload hostedMode={hostedMode} onLater={onQuick} onReady={() => { if (active.current) onAdvanced(); }} />
                 <h3>Connect your own AI service</h3>
                 <p className="field-description">Choose one option below. You can add or change providers later in Settings → Providers.</p>
                 <div className="kind-grid">
@@ -1072,19 +1111,6 @@ export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanc
                 </button>
               </div>
             </details>
-            <section className="welcome-alternatives" aria-labelledby="welcome-alternatives-label">
-              <h3 id="welcome-alternatives-label">Start without AI</h3>
-              <div className="welcome-choices">
-                <button className="welcome-choice" aria-label="Start with a quick idea" onClick={onQuick}>
-                  <strong>Start with a quick idea</strong>
-                  <span>Pick a format and add your caption.</span>
-                </button>
-                <button className="welcome-choice" aria-label="Edit a photo without AI" onClick={onAdvanced}>
-                  <strong>Edit a photo</strong>
-                  <span>Add captions, cutouts and effects by hand.</span>
-                </button>
-              </div>
-            </section>
           </>
         ) : step === 3 ? (
           <>
@@ -1113,7 +1139,7 @@ export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanc
           </>
         ) : null}
         <div hidden={step !== 2}>
-          <ProfileEditor key={editorVersion} kind={kind} onKindChange={setKind} onSaved={chooseProfile} />
+          <ProfileEditor key={editorVersion} kind={kind} hostedMode={hostedMode} onKindChange={setKind} onSaved={chooseProfile} />
         </div>
         {step === 2 && <>
           <Button className="back-link" onClick={() => setStep(1)} label="Back" />

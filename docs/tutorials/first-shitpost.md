@@ -45,7 +45,7 @@ save a project file to disk; save explicitly in the next step.
 
 ## 3. Save the project and share the image
 
-1. Press **Ctrl+S** (**Cmd+S** on macOS), choose a location and save
+1. On desktop, press **Ctrl+S** (**Cmd+S** on macOS), choose a location and save
    `pigeon.badshop`. The unsaved-change dot beside the project name clears after
    a successful save. This file keeps the editable steps, images and saved takes.
 2. Select the take you want to share and check the viewer. **Copy image** puts a
@@ -54,7 +54,14 @@ save a project file to disk; save explicitly in the next step.
    option enabled if you want source metadata, and click **Save image**.
    The success notice gives the output path.
 
-The default export folder is **Pictures → badshop**. Change it under
+With a pending caption, **Apply and share** renders your changes first. **Share saved
+version** keeps the draft in the editor. **Keep editing** cancels the handoff.
+
+In a [hosted browser](../hosting.md), use **Download project** and **Upload project…**
+for editable files, and **Share → Download image** for the finished picture. Verify the
+download before leaving; the browser cannot confirm a durable save to the server.
+
+The default desktop export folder is **Pictures → badshop**. Change it under
 **Settings → Preferences → Output folder**. Repeated exports use separate names
 instead of overwriting a prior image. The optional `.credits.json` sidecar records
 available attribution; it is not the editable project.

@@ -100,5 +100,9 @@ can locate a moved file. Removing an entry leaves the file untouched. Opening a
 project asks how to handle unsaved work. Recovery from the previous run is available
 in the home as well as the recovery banner.
 
-New saves use project format 4. This version still opens formats 1–3 with correction
-controls defaulted off. Older releases cannot open new format-4 saves.
+New saves use portable project schema 6 (separating immutable artifact entries from
+content-addressed blob hashes and recording UUID step invocations and named output ports).
+Full saves can include undo history, other directions and the images they reference.
+**Save clean copy…** omits those histories and chat, not the active inputs or originals.
+See [privacy](privacy.md). Schema 1–5 projects remain readable, and saving creates a
+verified pre-v6 backup before replacing an older format.

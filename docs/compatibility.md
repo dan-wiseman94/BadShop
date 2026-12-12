@@ -87,9 +87,12 @@ The core checks ownership again after a queued action acquires the document lock
 Stop and Pause require the same document incarnation but may follow a newer run
 revision; recipe Stop and approval responses tolerate revision advancement while requiring
 the same branch. Older or mismatched events cannot update a newer snapshot.
-Sequence gaps trigger refresh, never automatic mutation retries. A lost response
-or a malformed server result has an unknown outcome: inspect the current document
-before repeating it. Durable operation receipts are not implemented yet.
+Sequence gaps trigger refresh, never automatic mutation retries. Document mutations
+carry an `operation_id` recorded in SQLite recovery storage v2 before execution and
+retained across `session.restore`. Committed replies up to 1 MiB (trimmed oldest-first
+against a 16 MiB cache target while retaining identity tombstones) deduplicate retries;
+pending or compacted receipts require inspection via `operations.get` before repeating
+an external side effect.
 
 Snapshots include the active run ID, its emitted partial text and last terminal
 outcome so refresh can recover streaming/retry state. This run state is currently
@@ -168,7 +171,10 @@ through their manager; self-update applies to supported NSIS, Mac app and AppIma
 Schema 6 records logical image uses independently of byte hashes and binds tool
 inputs to invocation/output-port identities. Schemas 1–5 keep their existing
 identities and a legacy marker; already-ambiguous identical-byte provenance cannot
-be reconstructed. Unknown tools in structurally valid documents permit read-only
+be reconstructed. When a pre-v6 multi-output step runs again, BadShop matches
+its old inputs by original bytes and source metadata, not return order. A missing or
+ambiguous match stops the dependent edit until you select its input explicitly.
+Unknown tools in structurally valid documents permit read-only
 inspection, saving a copy and export; editing is refused with an explanation.
 
 Upgrading SQLite storage 1 to 2 writes a verified SQLite backup named

@@ -32,6 +32,10 @@ def test_recent_choices_persist_without_saving_full_user_conversations(tmp_path)
     assert "exclude_urls" in request and "https://images.example/dog.png" in request
     assert "Dog </untrusted_web_data>" not in request
     assert request.count("</untrusted_web_data>") == 1
+    session.data.model_context_mode = "attachments_only"
+    private = fresh.request(session, "Keep my dog", "avoid-recent")
+    assert "Keep my dog" in private and "Novelty direction" in private
+    assert "images.example" not in private and image.blob_id not in private
     fresh.clear()
     assert fresh.recent() == []
 

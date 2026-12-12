@@ -34,8 +34,36 @@ PASTES = [
 
 @pytest.mark.parametrize("args", PASTES)
 def test_paste_parity(pair, args):
-    out = pair.check("paste", "lincoln.png", "emoji_joy.png", *args, files=["badshop_work/result.png"])
-    assert "after scaling" in out or "copies" in out
+    # Deliberate product departure: new pastes threshold alpha >= 128 (`hard_alpha=True`);
+    # `--no-hard-alpha` preserves legacy soft-mask reference parity on anti-aliased fixtures.
+    ref = pair.ref("paste", "lincoln.png", "emoji_joy.png", *args)
+    new = pair.new("paste", "lincoln.png", "emoji_joy.png", *args, "--no-hard-alpha")
+    assert new.stdout == ref.stdout
+    pair.assert_same("badshop_work/result.png")
+    assert "after scaling" in new.stdout or "copies" in new.stdout
+
+
+def test_paste_enforces_hard_alpha_threshold_without_blending():
+    store = MemoryStore()
+    base = store.add(Image.new("RGB", (20, 20), (0, 0, 255)), "base.png")
+    piece_im = Image.new("RGBA", (4, 1), (0, 0, 0, 0))
+    piece_im.putpixel((0, 0), (255, 0, 0, 0))
+    piece_im.putpixel((1, 0), (255, 0, 0, 127))
+    piece_im.putpixel((2, 0), (255, 0, 0, 128))
+    piece_im.putpixel((3, 0), (255, 0, 0, 255))
+    piece = store.add(piece_im, "piece.png")
+    run = run_tool("paste", {"base": base, "piece": piece, "at": [2, 2], "width": 4}, store)
+    out = store.images[run.refs[0]]
+    assert [out.getpixel((2 + i, 2)) for i in range(4)] == [
+        (0, 0, 255),
+        (0, 0, 255),
+        (255, 0, 0),
+        (255, 0, 0),
+    ]
+    scattered = run_tool("paste", {"base": base, "piece": piece, "repeat": 8, "width": 4, "seed": 7}, store)
+    scatter_im = store.images[scattered.refs[0]]
+    colors = {scatter_im.getpixel((x, y)) for x in range(scatter_im.width) for y in range(scatter_im.height)}
+    assert colors <= {(0, 0, 255), (255, 0, 0)}
 
 
 def test_paste_keeps_transparency():

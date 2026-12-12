@@ -126,18 +126,56 @@ def export_recipe(session: Session) -> dict:
     return {"vars": {}, "steps": steps}
 
 
-def save(session: Session, path: Path) -> Path:
+def _active_direction_ids(session: Session) -> set[str]:
+    """Artifacts required by a cleaned active-direction copy (no undo/redo, inactive takes, deleted outputs, or chat)."""
+    from badshop.session.session import _image_refs
+    visible = session.visible_artifact_ids()
+    ids: set[str] = {
+        aid for aid in visible
+        if aid in session.artifacts.meta and not session.artifacts.meta[aid].produced_by
+    }
+    ids.update(aid for aid in session.data.creative.source_roles.values() if aid in visible)
+    for step in session.data.steps:
+        ids.update(_image_refs(step), step.outputs, step.previous_outputs)
+    pending = list(ids)
+    while pending:
+        item = session.artifacts.meta.get(pending.pop())
+        if item is None:
+            continue
+        for ref in (*item.inputs, *([item.original_id] if item.original_id else [])):
+            if ref not in ids:
+                ids.add(ref)
+                pending.append(ref)
+    return ids & set(session.artifacts.ids())
+
+
+def save(session: Session, path: Path, *, clean_copy: bool = False) -> Path:
     """Write the session to `path` (".badshop" is added when missing) and return the path written.
 
-    Only the artifacts the session references are stored. The zip is written to a new temporary file in
-    the same folder and moved over `path` in one step, so a crash mid-save leaves the previous file whole.
-    The file gets the mode any saved file gets (the umask decides), or keeps the mode of the file it
-    replaces. A project over open_project's size limits is refused before anything is written."""
-    session.data.collect_history()
+    Only the artifacts the session references are stored. With `clean_copy=True`, inactive branches,
+    undo/redo snapshots, conversation messages, and provider transcripts are omitted without mutating
+    the open session. The zip is written to a new temporary file in the same folder and moved over
+    `path` in one step, so a crash mid-save leaves the previous file whole."""
+    if not clean_copy:
+        session.data.collect_history()
     path = Path(path)
     if path.suffix.lower() != EXT:
         path = path.with_name(path.name + EXT)
-    referenced = session.referenced_ids()
+    if clean_copy:
+        data_source = session.data.model_copy(deep=True, update={
+            "branches": {},
+            "active_branch_id": None,
+            "undo_branch_id": None,
+            "manual_undo": [],
+            "manual_redo": [],
+            "history_nodes": {},
+            "messages": [],
+            "transcript": [],
+        })
+        referenced = _active_direction_ids(session)
+    else:
+        data_source = session.data
+        referenced = session.referenced_ids()
     missing = referenced.difference(session.artifacts.meta)
     if missing:
         raise EngineError(f"can't save: artifact {short(min(missing))} is missing from the session",
@@ -147,7 +185,7 @@ def save(session: Session, path: Path) -> Path:
     blobs = {session.artifacts.meta[aid].blob_id: aid for aid in keep}
     if len(blobs) + 2 > MAX_MEMBERS:
         raise EngineError("can't save: too many project members", hint=TOO_BIG_HINT)
-    payload = session.data.model_dump(mode="json", by_alias=True)
+    payload = data_source.model_dump(mode="json", by_alias=True)
     payload["artifacts"] = {aid: session.artifacts.meta[aid].model_dump(mode="json", by_alias=True)
                             for aid in keep}
     # Plain ASCII JSON: a lone surrogate (which a JSON client can send in any text) is written as an
@@ -584,6 +622,20 @@ def open_project(path: Path, **session_kw) -> Session:
     return _restore(path, data, artifacts, session_kw)
 
 
+def _preserve_legacy_paste_alpha(steps: list) -> None:
+    """Compatibility for schema <= 6 paste steps recorded before `hard_alpha` existed.
+
+    Remove when pre-hard-alpha paste compatibility is retired in a future major project schema.
+    """
+    for step in steps:
+        if isinstance(step, dict):
+            params = step.get("params")
+            if step.get("tool") == "paste" and isinstance(params, dict) and "hard_alpha" not in params:
+                step["params"] = {**params, "hard_alpha": False}
+        elif step.tool == "paste" and "hard_alpha" not in step.params:
+            step.params = {**step.params, "hard_alpha": False}
+
+
 def _restore(path, data, artifacts, session_kw):
     """Shared normalization and reference validation for archive and local recovery."""
     # Immutable provenance is a DAG. Iterative traversal bounds Python stack use
@@ -608,6 +660,10 @@ def _restore(path, data, artifacts, session_kw):
             stack.append((current, True))
             stack.extend((parent, False) for parent in {*meta.inputs, *([meta.original_id] if meta.original_id else [])})
     _finish_interrupted(data, artifacts)
+    _preserve_legacy_paste_alpha(data.steps)
+    for recipe in data.recipes:
+        if isinstance(recipe, dict):
+            _preserve_legacy_paste_alpha(recipe.get("steps", []))
     session = Session(data, artifacts, **session_kw)  # Session makes data.artifacts the store's metas
     missing = session.referenced_ids() - set(artifacts.ids())
     for branch in [*data.branches.values(), *data.manual_undo, *data.manual_redo]:
@@ -615,6 +671,7 @@ def _restore(path, data, artifacts, session_kw):
         branch_data = SessionData(id=data.id, name=branch.name, created_at=branch.created_at,
                                   steps=state.steps, messages=state.messages, transcript=state.transcript)
         _finish_interrupted(branch_data, artifacts)
+        _preserve_legacy_paste_alpha(branch_data.steps)
         state.steps, state.transcript = branch_data.steps, branch_data.transcript
         data.set_branch_state(branch, state)
         missing |= referenced_ids(branch_data, artifacts.meta) - set(artifacts.ids())
@@ -628,10 +685,10 @@ def autosave_path() -> Path:
     return assets.data_dir() / "autosave" / "session.sqlite"
 
 
-def autosave(session: Session) -> None:
+def autosave(session: Session, *, extra_operations=()) -> None:
     """Save the open session to the data dir (spec §9); raises EngineError like save."""
     from badshop.session.recovery import collect, save as save_recovery
-    save_recovery(session, autosave_path())
+    save_recovery(session, autosave_path(), extra_operations=extra_operations)
     # Collection failure must not turn a committed recovery into a failed save.
     with contextlib.suppress(OSError):
         collect(autosave_path().parent)
@@ -653,10 +710,13 @@ def claim_autosave() -> Path | None:
     previous = path.with_name('previous.sqlite')
     try:
         if path.exists():
-            from badshop.session.recovery import settle
+            from badshop.session.recovery import has_committed_document, settle
             settle(path)
-        with contextlib.suppress(FileNotFoundError):
-            os.replace(path, previous)
+            if has_committed_document(path):
+                with contextlib.suppress(FileNotFoundError):
+                    os.replace(path, previous)
+            else:
+                path.unlink(missing_ok=True)
         if previous.is_file():
             return previous
         # Old ZIP recovery is a migration input, never overwritten by the new writer.

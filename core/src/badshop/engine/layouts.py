@@ -121,7 +121,7 @@ def definitions():
 def _caption(draw, box, text, color, size=34, exact=False):
     """Wrap and shrink into a bounded text region; never write over an adjacent image slot."""
     if not text:
-        return
+        return {"status": "empty", "requested_size": size, "used_size": size, "omitted_chars": 0}
     if exact:
         try:
             text.encode("latin-1")
@@ -133,9 +133,13 @@ def _caption(draw, box, text, color, size=34, exact=False):
     if width < 1 or height < 1:
         if exact:
             raise EngineError("caption region has no room for text")
-        return
-    paragraphs = text.replace("\\n", "\n").replace("\r\n", "\n").replace("\r", "\n").split("\n") if exact else [" ".join(text.split())]
+        return {"status": "truncated", "requested_size": size, "used_size": 8, "omitted_chars": len(text)}
+    normalized_breaks = "\n".join(text.replace("\\n", "\n").splitlines())
+    if text.endswith(("\n", "\r", "\\n")):
+        normalized_breaks += "\n"
+    paragraphs = normalized_breaks.split("\n") if exact else [" ".join(text.split())]
     lines = []
+    px = size
     for px in range(size, 7, -2):
         f = font(px)
         lines, line = [], ""
@@ -153,16 +157,25 @@ def _caption(draw, box, text, color, size=34, exact=False):
         line_h = px + 3
         if len(lines) * line_h <= height:
             break
+    total_chars = sum(len(item) for item in lines)
     max_lines = max(1, height // line_h)
+    truncated = False
+    omitted_chars = 0
     if len(lines) > max_lines:
         if exact:
             raise EngineError("caption cannot fit without truncation", hint="shorten the words or increase the caption area")
-        lines = lines[:max_lines]
+        truncated = True
+        kept = lines[:max_lines]
+        kept_chars = sum(len(item) for item in kept[:-1]) + max(0, len(kept[-1]) - 3)
+        omitted_chars = max(1, total_chars - kept_chars)
+        lines = kept
         lines[-1] = lines[-1][:-3] + "..."
     for i, line in enumerate(lines):
         if exact and draw.textbbox((0, 0), line, font=f)[2] > width:
             raise EngineError("caption cannot fit without truncation")
         draw.text((x1 + 6, y1 + 5 + i * line_h), line, font=f, fill=color, anchor="lt")
+    status = "truncated" if truncated else ("shrunk" if px < size else "fit")
+    return {"status": status, "requested_size": size, "used_size": px, "omitted_chars": omitted_chars}
 
 
 def _paste(canvas, image, box, fitting, shape, focal=(0.5, 0.5)):
@@ -265,9 +278,13 @@ def render(p: LayoutParams, images: list[Image.Image]) -> EngineResult:
     draw.fontmode = "1"
     _decoration(draw, p.template, canvas.size, bg, accent)
     title_color = "white" if p.template in ("desktop-error", "tabloid-cover") else accent
-    _caption(draw, definition.get("title_box", (24, 20, canvas.width - 24, 90)),
-             p.title or definition["name"].upper(), title_color, 45, exact=p.exact_text)
+    title_fit = _caption(draw, definition.get("title_box", (24, 20, canvas.width - 24, 90)),
+                         p.title or definition["name"].upper(), title_color, 45, exact=p.exact_text)
     mapped = dict(zip(p.image_slots if p.image_slots is not None else range(len(images)), images, strict=True))
+    caption_fits = []
+    truncated_fields = []
+    if p.title and title_fit["status"] == "truncated":
+        truncated_fields.append("Headline")
     for index, item in enumerate(definition["slots"]):
         x1, y1, x2, y2 = item["box"]
         if p.panel_border:
@@ -283,7 +300,15 @@ def render(p: LayoutParams, images: list[Image.Image]) -> EngineResult:
         else:
             _caption(draw, item["box"], item["name"], accent, 22)
         caption = p.captions[index] if index < len(p.captions) else ""
-        _caption(draw, item["caption_box"], caption, accent, item.get("caption_size", 28), exact=p.exact_text)
+        fit_info = _caption(draw, item["caption_box"], caption, accent, item.get("caption_size", 28), exact=p.exact_text)
+        caption_fits.append({"slot": index, "name": item["name"], **fit_info})
+        if caption and fit_info["status"] == "truncated":
+            truncated_fields.append(f"Caption ({item['name']})")
+    lines = [f"{definition['name']}: {len(images)} images in {len(definition['slots'])} editable slots"]
+    if truncated_fields:
+        lines.append(f"warning: truncated text in {', '.join(truncated_fields)}; shorten wording or pick another layout")
     return EngineResult(outputs=[Output("layout", canvas, f"{p.template}.png")],
-        lines=[f"{definition['name']}: {len(images)} images in {len(definition['slots'])} editable slots"],
-        data={"layout": {"id": p.template, **definition}})
+        lines=lines,
+        data={"layout": {"id": p.template, **definition},
+              "text_fit": {"title": title_fit if p.title else None, "captions": caption_fits},
+              "truncated_fields": truncated_fields})

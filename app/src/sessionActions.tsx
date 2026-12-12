@@ -9,9 +9,11 @@ import type { Session } from "./types";
 type Destination =
   | { kind: "new"; name: string }
   | { kind: "open"; path: string }
+  | { kind: "upload"; data: string; name: string }
   | { kind: "restore" }
   | { kind: "close" };
 type Pending = {
+  downloaded?: boolean;
   destination: Destination;
   session: Session;
   resolve: (proceed: boolean) => void;
@@ -54,7 +56,10 @@ export function installFallbackCloseGuard() {
 }
 
 /** A user save baseline is distinct from the core's crash-recovery autosave. */
-export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
+export function useSessionActions(
+  beforeLeaving?: () => Promise<boolean>,
+  customSave?: (as: boolean, expected?: Session, cleanCopy?: boolean) => Promise<boolean>,
+) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const current = useRef<Pending | null>(null);
@@ -71,7 +76,8 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
   }, [finish]);
 
   const save = useCallback(
-    async (as = false, expected?: Session): Promise<boolean> => {
+    async (as = false, expected?: Session, cleanCopy = false): Promise<boolean> => {
+      if (customSave) return customSave(as, expected, cleanCopy);
       const before = await snapshot();
       if (
         expected &&
@@ -81,7 +87,7 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
         throw new Error(
           "The session changed while this dialog was open. Review it and choose again.",
         );
-      const path = before.path && !as ? before.path : await projectPath(true);
+      const path = before.path && !as && !cleanCopy ? before.path : await projectPath(true);
       if (!path) return false;
       const latest = await snapshot();
       if (
@@ -92,13 +98,13 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
           "The session changed while choosing a file. Save the current session again.",
         );
       const guard = { expected_revision: latest.document_revision };
-      const saved = before.path && !as
+      const saved = before.path && !as && !cleanCopy
         ? await action("session.save", guard)
-        : await action("session.save_as", { path, ...guard });
-      useUI.getState().set({ notice: `Saved to ${saved.path}` });
+        : await action("session.save_as", { path, ...(cleanCopy ? { clean_copy: true } : {}), ...guard });
+      useUI.getState().set({ notice: cleanCopy ? `Clean copy saved to ${saved.path}` : `Saved to ${saved.path}` });
       return true;
     },
-    [],
+    [customSave],
   );
 
   const replace = useCallback(
@@ -111,6 +117,8 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
         await action("session.new", { name: destination.name, ...guard });
       if (destination.kind === "open")
         await action("session.open", { path: destination.path, ...guard });
+      if (destination.kind === "upload")
+        await action("session.upload", { data: destination.data, name: destination.name, ...guard });
       if (destination.kind === "restore")
         await action("session.restore", guard);
     },
@@ -149,7 +157,7 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
   );
 
   const decide = useCallback(
-    async (choice: "save" | "discard") => {
+    async (choice: "save" | "discard" | "confirmed") => {
       const item = current.current;
       if (!item || working.current) return;
       working.current = true;
@@ -172,6 +180,15 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
             throw new Error(
               "The active session changed. Review it before continuing.",
             );
+          if (customSave) {
+            if (expected.document_revision !== item.session.document_revision)
+              throw new Error("The project changed during download. Download the latest revision before continuing.");
+            // The anchor click only starts a download; even a cancelled transfer fires it.
+            const next = { ...item, downloaded: true };
+            current.current = next;
+            setPending(next);
+            return;
+          }
           if (expected.unsaved_changes)
             throw new Error(
               "The session changed after Save. Save the latest changes before continuing.",
@@ -191,14 +208,15 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
               "The session changed while this dialog was open. Review it and choose again.",
             );
         }
-        await replace(item.destination, expected, choice === "discard");
+        if (choice === "confirmed" && !item.downloaded) return;
+        await replace(item.destination, expected, choice !== "save");
         finish(true);
       } catch (error) {
         // A tool or another client may have changed the session while the dialog was open.
         // Keep the dialog open, display the error, and require a fresh explicit choice.
         try {
           const latest = await snapshot();
-          const next = { ...item, session: latest };
+          const next = { ...item, session: latest, downloaded: false };
           current.current = next;
           setPending(next);
         } catch {
@@ -210,7 +228,7 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
         setBusy(false);
       }
     },
-    [finish, replace, save],
+    [customSave, finish, replace, save],
   );
 
   useEffect(() => {
@@ -243,7 +261,7 @@ export function useSessionActions(beforeLeaving?: () => Promise<boolean>) {
     return path ? request({ kind: "open", path }) : false;
   }, [request]);
 
-  return { pending, busy, request, open, save, cancel, decide };
+  return { pending, busy, request, open, save, cancel, decide, browserSave: !!customSave };
 }
 
 export function SaveChangesDialog({
@@ -274,6 +292,7 @@ export function SaveChangesDialog({
           Save your work to a project file before{" "}
           {closing ? "closing badshop" : "switching sessions"}.
         </p>
+        {pending.downloaded && <p role="status">Check your browser downloads. Continue only if the project file was saved.</p>}
         <ErrorNotice />
         <div className="dialog-actions">
           <button onClick={cancel} disabled={busy} autoFocus>
@@ -289,12 +308,16 @@ export function SaveChangesDialog({
           >
             {busy
               ? "Working…"
+              : actions.browserSave ? (pending.downloaded ? "Download again" : "Download project first")
               : stopping
                 ? "Stop, save & close"
                 : closing
                   ? "Save & close"
                   : "Save & continue"}
           </button>
+          {pending.downloaded && <button className="primary" disabled={busy} onClick={() => void decide("confirmed")}>
+            I saved the download — continue
+          </button>}
         </div>
       </section>
     </div>

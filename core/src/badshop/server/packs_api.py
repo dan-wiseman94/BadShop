@@ -28,6 +28,35 @@ def register(app):
             return {"path": str(remix.export(app.session, artifact_id, include_credits))}
         return await app._blocking(write)
 
+    @app.dispatcher.method("remix.download", actors="user")
+    async def download_remix(actor: str, artifact_id: str, expected_revision: int, include_credits: bool = False):
+        from badshop.engine.errors import EngineError
+        from badshop.server.media_wire import BINARY_ARTIFACTS
+        from badshop.session import scratch
+        binary = BINARY_ARTIFACTS.get()
+
+        def build():
+            app._check_idle()
+            app._check_revision(expected_revision, "shared")
+            temp = scratch.temporary("media")
+            try:
+                from pathlib import Path
+                exported = remix.export(app.session, artifact_id, include_credits, output_dir=Path(temp.name))
+                size = exported.stat().st_size
+                if size > 47 * 2**20:
+                    raise EngineError("the editable remix exceeds the browser transfer budget",
+                                      hint="browser project transfers support up to 47 MiB; share a shorter remix or use the desktop app")
+                raw = exported.read_bytes()
+                return {
+                    "filename": f"remix-{app.session.artifacts.resolve(artifact_id)[:8]}.badshop",
+                    "mime": "application/x-badshop",
+                    "data": raw if binary else base64.b64encode(raw).decode("ascii"),
+                }
+            finally:
+                temp.cleanup()
+
+        return await app._blocking(build)
+
     @app.dispatcher.method("tools.preview", actors="user")
     async def preview(actor: str, tool: str, params: dict, expected_revision: int):
         def render():

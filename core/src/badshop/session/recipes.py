@@ -168,6 +168,35 @@ def run(session, recipe, inputs, cancel):
     return {"completed": completed, "errors": errors, "rows": rows, "cancelled": cancel.is_set()}
 
 
+_PRIVATE_CREDIT_PARAMS = frozenset({
+    "token", "access_token", "refresh_token", "api_key", "apikey", "key", "secret",
+    "sig", "signature", "auth", "authorization", "password", "passwd", "session",
+    "session_id", "sessionid", "fbclid", "gclid", "mc_eid",
+})
+_PRIVATE_CREDIT_PREFIXES = ("utm_", "x-amz-", "x-goog-", "oauth_")
+
+
+def sanitize_credit_url(url: str | None) -> str | None:
+    """Strip ephemeral auth, signed-URL, and tracking query values from shareable credit links."""
+    if not url:
+        return url
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not host:
+        return None
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if k.lower() not in _PRIVATE_CREDIT_PARAMS
+            and not any(k.lower().startswith(prefix) for prefix in _PRIVATE_CREDIT_PREFIXES)]
+    return urlunsplit((parts.scheme, netloc, parts.path, urlencode(kept, doseq=True), ""))
+
+
 def credits(session, artifact_id):
     """Follow every input edge, including original imports. Never attribute unrelated search hits."""
     pending = [session.artifacts.resolve(artifact_id)]
@@ -183,6 +212,10 @@ def credits(session, artifact_id):
         meta = session.artifacts.meta[aid]
         if meta.source:
             row = meta.source.model_dump(mode="json")
+            if row.get("url"):
+                row["url"] = sanitize_credit_url(row["url"])
+            if row.get("page"):
+                row["page"] = sanitize_credit_url(row["page"])
             if row not in sources:
                 sources.append(row)
         if meta.original_id:

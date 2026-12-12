@@ -14,13 +14,15 @@ import { RemixChallenge } from "./RemixChallenge";
 import type { Session } from "../types";
 import { useDocumentProjection } from "../documentProjection";
 import type { MaterialTarget } from "./Studio";
-import { DraftDecision, useDraftDecision } from "./DraftDecision";
+import { DraftDecision, type DraftAction, useDraftDecision } from "./DraftDecision";
 import { layoutForImage, QuickLayoutEditor } from "./QuickLayoutEditor";
 
 export type QuickDraftHandle = {
-  leave: () => Promise<boolean>;
+  leave: (action?: DraftAction) => Promise<boolean>;
   recordedStepId: string | undefined;
   creating: boolean;
+  inspector: boolean;
+  dirty: boolean;
 };
 
 export function QuickStart({ onImport, onAdvanced, onAllTools, onHistory, onResult, importedImage, importing = false, draftGuard, onBrowse, inspectorStepId }: {
@@ -40,7 +42,7 @@ export function QuickStart({ onImport, onAdvanced, onAllTools, onHistory, onResu
   const { busy, error, perform } = useOperation();
   const [choosingFormat, setChoosingFormat] = useState(false);
   const [draftTarget, setDraftTarget] = useState<string | null>(null);
-  const editorGuard = useRef<() => Promise<boolean>>(null);
+  const editorGuard = useRef<QuickDraftHandle["leave"]>(null);
   const [chosen, setChosen] = useState<(typeof starters)[number] | null>(null);
   const [startingImage, setStartingImage] = useState("");
   const headline = useRef<HTMLInputElement>(null);
@@ -52,6 +54,7 @@ export function QuickStart({ onImport, onAdvanced, onAllTools, onHistory, onResu
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [second, setSecond] = useState("");
+  const [secondImage, setSecondImage] = useState("");
   const [image, setImage] = useState(() => {
     const layout = session?.steps.find(s => s.tool === "layout" && s.status === "done");
     return (layout?.params.images as string[] | undefined)?.[0] ?? "";
@@ -68,11 +71,25 @@ export function QuickStart({ onImport, onAdvanced, onAllTools, onHistory, onResu
   const ready = useUI(s => s.status === "ready");
   const disabled = !ready || busy || importing || !!session?.turn_running || !!session?.batch_running;
   const definitions = layouts.find(l => l.id === chosen?.template);
+  // Only substitute starter copy. Switching pictures must not rewrite an edited field.
+  const formats = image ? starters.map(item => ({ ...item,
+    title: item.title.replace("Middle Management Pigeon", "Middle Management").replace("BIRD KNOWS", "LOCAL HERO KNOWS"),
+    caption: item.caption.replace("Your pigeon", "This program").replace("Local pigeon", "Witness"),
+  })) : starters;
+  useEffect(() => {
+    if (!chosen || !image) return;
+    const format = formats.find(item => item.template === chosen.template);
+    if (!format || (chosen.title === format.title && chosen.caption === format.caption)) return;
+    setTitle(value => value === chosen.title ? format.title : value);
+    setCaption(value => value === chosen.caption ? format.caption : value);
+    setChosen(format);
+  }, [chosen, image]);
   const creationDirty = !!chosen && (title !== chosen.title || caption !== chosen.caption ||
-    second !== (chosen.secondCaption ?? "Probably fine.") || image !== startingImage);
+    second !== (chosen.secondCaption ?? "Probably fine.") || image !== startingImage || secondImage !== "");
   const creationDecision = useDraftDecision(creationDirty, busy);
-  const canLeave = async () => chosen ? creationDecision.request() : await editorGuard.current?.() ?? true;
-  useImperativeHandle(draftGuard, () => ({ leave: canLeave, recordedStepId: editing ? step.id : undefined, creating: !!chosen }));
+  const canLeave = async (action?: DraftAction) => chosen ? creationDecision.request(action) : await editorGuard.current?.(action) ?? true;
+  const isDirty = creationDirty || Boolean(draftTarget);
+  useImperativeHandle(draftGuard, () => ({ leave: canLeave, recordedStepId: editing ? step.id : undefined, creating: !!chosen, inspector: !!inspectorStep, dirty: isDirty }));
   const navigate = async (work: () => void) => { if (await canLeave()) work(); };
 
   async function make() {
@@ -90,13 +107,15 @@ export function QuickStart({ onImport, onAdvanced, onAllTools, onHistory, onResu
       }
       if (generation !== useUI.getState().documentGeneration) throw new Error("The project changed. Choose this idea again in the current project.");
       const result = await action("tools.run", { tool: "layout", params: {
-        template: chosen.template, title, images: definitions.slots.map(() => source),
+        template: chosen.template, title,
+        images: definitions.slots.map((_, i) => i === 1 && secondImage ? secondImage : source),
         captions: definitions.slots.map((_, i) => i === 0 ? caption : i === 1 ? second : ""),
       } });
       if (result.status !== "done" || !result.outputs[0]) throw new Error(result.error?.message ?? "The idea could not be created. Your images are still here.");
       if (generation !== useUI.getState().documentGeneration) return;
       useUI.getState().set({ selectedArtifact: outputSelection(result), selectedStep: result.id });
       setImage(source);
+      setSecondImage("");
       setChosen(null);
       setChoosingFormat(false);
       onResult?.();
@@ -133,10 +152,11 @@ export function QuickStart({ onImport, onAdvanced, onAllTools, onHistory, onResu
       </select></label>
       <details><summary>Your cast of characters</summary><Cast image={image} disabled={disabled} onUse={setImage} /></details>
       <div className={classic ? "quick-cards classic-idea-cards" : "quick-cards"}>
-        {starters.map(starter => <button key={starter.template}
+        {formats.map(starter => <button key={starter.template}
           onClick={() => {
             setChosen(starter);
             setStartingImage(image);
+            setSecondImage("");
             setTitle(starter.title);
             setCaption(starter.caption);
             setSecond(starter.secondCaption ?? "Probably fine.");
@@ -159,6 +179,12 @@ export function QuickStart({ onImport, onAdvanced, onAllTools, onHistory, onResu
           <option value="">Use the CC0 pigeon sample</option>
           {visibleArtifacts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select></label>
+        {(definitions?.slots.length ?? 0) > 1 && (
+          <label>Second picture<select value={secondImage} onChange={e => setSecondImage(e.target.value)}>
+            <option value="">Same as first picture</option>
+            {visibleArtifacts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+          </select></label>
+        )}
         <button type="button" disabled={disabled} onClick={onImport}>Add my own image</button>
         <div className="quick-editor-actions quick-form-footer">
           <button className="primary" disabled={disabled || !definitions}>{busy ? "Making it…" : "Make this shitpost"}</button>

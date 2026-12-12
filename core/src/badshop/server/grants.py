@@ -19,6 +19,7 @@ class AdapterGrant:
     run_id: str | None = None
     run_token: str | None = field(default=None, repr=False)
     output_ids: set[str] = field(default_factory=set)
+    allowed_input_ids: set[str] | None = None
     branch_id: str | None = None
     revoked: bool = False
     standalone: bool = False
@@ -51,11 +52,13 @@ class AdapterGrants:
         return self._ids.get(grant_id) if grant_id else None
 
     def start_run(self, grant: AdapterGrant, run_id: str, branch_id: str | None,
-                  publish: Callable[[str], None]) -> str:
+                  publish: Callable[[str], None], *,
+                  allowed_input_ids: set[str] | None = None) -> str:
         token = secrets.token_urlsafe(32)
         register_secret(token)
         publish(token)
         grant.run_token, grant.run_id, grant.branch_id = token, run_id, branch_id
+        grant.allowed_input_ids = set(allowed_input_ids) if allowed_input_ids is not None else None
         self._tokens[token] = grant
         return token
 
@@ -64,6 +67,7 @@ class AdapterGrants:
             self._tokens.pop(grant.run_token, None)
         grant.run_token = grant.run_id = None
         grant.output_ids.clear()
+        grant.allowed_input_ids = None
 
     def revoke(self, grant: AdapterGrant) -> None:
         grant.revoked = True

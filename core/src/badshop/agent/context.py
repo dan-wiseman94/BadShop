@@ -217,6 +217,56 @@ def validate_request_budget(messages: list[dict], tools: list[dict]) -> None:
                           hint='start a shorter direction; the complete project history is retained')
 
 
+def preview_context_image_ids(session: Session, attachments: list[str] | None = None) -> list[str]:
+    """Artifact IDs that will enter the next provider request under the session's context mode."""
+    visible = session.visible_artifact_ids()
+    refs: list[str] = []
+    attachments_only = getattr(session.data, "model_context_mode", "project") == "attachments_only"
+    if not attachments_only:
+        for note in session.changes:
+            for candidate in _IMAGE_REF.findall(note):
+                try:
+                    aid = session.artifacts.resolve(candidate)
+                except EngineError:
+                    continue
+                if aid in visible:
+                    if aid in refs:
+                        refs.remove(aid)
+                    refs.append(aid)
+    for raw in attachments or ():
+        try:
+            aid = session.artifacts.resolve(raw)
+        except EngineError:
+            continue
+        if aid in visible:
+            if aid in refs:
+                refs.remove(aid)
+            refs.append(aid)
+    if not attachments_only:
+        latest = session.last_output()
+        if latest is not None and latest in visible:
+            if latest in refs:
+                refs.remove(latest)
+            refs.append(latest)
+    return refs[-MAX_IMAGES:]
+
+
+def turn_attachment_scope(session: Session) -> tuple[list[str], set[str]]:
+    """Use typed attachments and actual step outputs, never IDs inferred from prose."""
+    visible = session.visible_artifact_ids()
+    steps = set()
+    for message in reversed(session.data.messages):
+        if message.role == "user":
+            attached = list(dict.fromkeys(part.artifact_id for part in message.content
+                                          if part.type == "image" and part.artifact_id in visible))
+            outputs = {aid for step in session.data.steps if step.id in steps and step.status == "done"
+                       for aid in step.outputs if aid in visible}
+            return attached, outputs
+        if message.role == "assistant":
+            steps.update(message.step_ids)
+    return [], set()
+
+
 def _add_images(session: Session, messages: list[dict], *, full_ids: bool = False) -> None:
     # Keep images in a user message: providers do not consistently accept image content in tool
     # messages. Its text clearly labels this as the current snapshot, not an historical user upload.
@@ -226,27 +276,47 @@ def _add_images(session: Session, messages: list[dict], *, full_ids: bool = Fals
         return
     refs: list[str] = []
     visible = session.visible_artifact_ids()
-    # A drop/import may be announced in the current turn's change note rather than attached
-    # to the user message. Include that note, but never the general prompt or older turn's notes.
-    start = user_index
-    if start > 1 and messages[start - 1].get("role") == "user" and str(messages[start - 1].get("content", "")).startswith(CHANGES_NOTE):
-        start -= 1
-    for message in messages[start:]:
-        for candidate in _IMAGE_REF.findall(json.dumps(message, ensure_ascii=True)):
-            try:
-                aid = session.artifacts.resolve(candidate)
-            except EngineError:
+    attachments_only = getattr(session.data, "model_context_mode", "project") == "attachments_only"
+    if attachments_only:
+        explicit, outputs = turn_attachment_scope(session)
+        refs.extend(explicit)
+        allowed = set(explicit) | outputs
+        for message in messages[user_index + 1:]:
+            if message.get("role") != "tool":
                 continue
-            if aid not in visible:
-                continue
-            if aid in refs:
-                refs.remove(aid)
-            refs.append(aid)
-    latest = session.last_output()
-    if latest is not None:
-        if latest in refs:
-            refs.remove(latest)
-        refs.append(latest)  # always keep the latest output within the budget
+            for candidate in _IMAGE_REF.findall(json.dumps(message, ensure_ascii=True)):
+                try:
+                    aid = session.artifacts.resolve(candidate)
+                except EngineError:
+                    continue
+                if aid not in allowed:
+                    continue
+                if aid in refs:
+                    refs.remove(aid)
+                refs.append(aid)
+    else:
+        # A drop/import may be announced in the current turn's change note rather than attached
+        # to the user message. Include that note unless the user chose attachments-only context.
+        start = user_index
+        if (start > 1 and messages[start - 1].get("role") == "user"
+                and str(messages[start - 1].get("content", "")).startswith(CHANGES_NOTE)):
+            start -= 1
+        for message in messages[start:]:
+            for candidate in _IMAGE_REF.findall(json.dumps(message, ensure_ascii=True)):
+                try:
+                    aid = session.artifacts.resolve(candidate)
+                except EngineError:
+                    continue
+                if aid not in visible:
+                    continue
+                if aid in refs:
+                    refs.remove(aid)
+                refs.append(aid)
+        latest = session.last_output()
+        if latest is not None:
+            if latest in refs:
+                refs.remove(latest)
+            refs.append(latest)  # always keep the latest output within the budget
     if not refs:
         return
     selected = refs[-MAX_IMAGES:]
@@ -282,10 +352,20 @@ def build_messages(session: Session, full_ids: bool = False, thought_signatures:
     The most recent user message starts the image budget: older turn references stay placeholders.
     The latest completed output is always included, plus up to seven other recent references.
     """
-    summary = session.summary(limit=50)[-16384:]
-    if len(session.data.steps) > 50:
-        summary = f'{len(session.data.steps)} steps total; latest 50 shown.\n' + summary
-    history = bounded_history(session.data.transcript)
+    attachments_only = getattr(session.data, "model_context_mode", "project") == "attachments_only"
+    if attachments_only:
+        summary = "Attachments-only visual context active; unattached project steps and images are omitted."
+    else:
+        summary = session.summary(limit=50)[-16384:]
+        if len(session.data.steps) > 50:
+            summary = f'{len(session.data.steps)} steps total; latest 50 shown.\n' + summary
+    transcript = session.data.transcript
+    if attachments_only:
+        # Keep just this brief and its complete call/result groups. A previous
+        # project turn can contain private change notes, filenames and tool text.
+        start = next((i for i in reversed(range(len(transcript))) if transcript[i]["role"] == "user"), len(transcript))
+        transcript = transcript[start:]
+    history = bounded_history(transcript)
     messages = [{"role": "system", "content": SYSTEM_PROMPT},
                 *_answered([provider_message(entry, thought_signatures=thought_signatures,
                                                continuation_scope=continuation_scope) for entry in history])]

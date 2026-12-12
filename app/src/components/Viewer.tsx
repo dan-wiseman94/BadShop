@@ -80,6 +80,9 @@ type ViewerProps = {
   onImport: () => void;
   onSelectElement?: (select: () => void, element: SelectedElement | null) => void;
   onOpenHistory?: () => void;
+  onRequestShare?: () => void;
+  shareRequest?: number;
+  beforeCopy?: () => Promise<boolean>;
 };
 
 type PlacementDrag = {
@@ -94,7 +97,7 @@ type PlacementDrag = {
   placement: CanvasPlacement;
 };
 
-export function Viewer({ onImport, onSelectElement, onOpenHistory }: ViewerProps) {
+export function Viewer({ onImport, onSelectElement, onOpenHistory, onRequestShare, shareRequest = 0, beforeCopy }: ViewerProps) {
   const { data: session } = useSession();
   const { visibleArtifacts } = useDocumentProjection(session);
   const [materialSearch, setMaterialSearch] = useState("");
@@ -144,8 +147,6 @@ export function Viewer({ onImport, onSelectElement, onOpenHistory }: ViewerProps
     : kind === "earlier" ? `Step ${producer?.index} output`
     : kind === "source" ? "Source picture" : "";
   const outputLabel = outputKey && Object.keys(producer?.output_ports ?? {}).length > 1 ? ` · ${outputKey}` : "";
-  const openShare = () => { if (id && canShare) setShareTarget({ id, label: canvasLabel + outputLabel, frame: paused ? frame : 0 }); };
-
   const motion = useUI((s) => s.motion);
   const reduced = useReducedMotion(motion);
   const [playing, setPlaying] = useState<boolean | null>(null);
@@ -155,6 +156,27 @@ export function Viewer({ onImport, onSelectElement, onOpenHistory }: ViewerProps
     setFrame(0);
   }, [id, reduced]);
   const paused = playing === null ? reduced : !playing;
+  const latestShare = useRef<{ id: string | null; canShare: boolean; label: string; frame: number }>({
+    id, canShare, label: canvasLabel + outputLabel, frame: 0,
+  });
+  latestShare.current = { id, canShare, label: canvasLabel + outputLabel, frame: paused ? frame : 0 };
+  const openShareNow = () => {
+    const live = latestShare.current;
+    if (live.id && live.canShare) {
+      setShareTarget({ id: live.id, label: live.label, frame: live.frame });
+    }
+  };
+  // Resolve the live selection after React has published the completed replay.
+  const openedRequest = useRef(shareRequest);
+  useEffect(() => {
+    if (openedRequest.current === shareRequest) return;
+    openedRequest.current = shareRequest;
+    openShareNow();
+  }, [shareRequest]);
+  const openShare = () => {
+    if (onRequestShare) onRequestShare();
+    else openShareNow();
+  };
   const { data, error } = useArtifact(id, false, paused, frame);
   const meta = data?.meta;
   const elements = draft ? [] : recordedElements(session, canvasId);
@@ -292,7 +314,13 @@ export function Viewer({ onImport, onSelectElement, onOpenHistory }: ViewerProps
         <button aria-label="Redo" disabled={!session?.manual_history?.redo || session.turn_running || !!session.pending_approvals.length}
           title={session?.manual_history?.redo ? `Redo ${session.manual_history.redo}` : "No manual change to redo"}
           onClick={() => run(() => action("history.redo", { expected_revision: session?.document_revision }))}><Redo2 size={16} /></button>
-        {canShare && kind !== "before" && id && <CopyImage id={id} frame={paused ? frame : 0} animated={(meta?.frames ?? 1) > 1} />}
+        {canShare && kind !== "before" && id && <CopyImage id={id} frame={paused ? frame : 0} animated={(meta?.frames ?? 1) > 1}
+          resolveTarget={async () => {
+            if (beforeCopy && !(await beforeCopy())) return null;
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+            const target = latestShare.current;
+            return target.id && target.canShare ? { id: target.id, frame: target.frame } : null;
+          }} />}
         {meta && <div className="segmented">
           <Button
             disabled={!inputId}
@@ -590,13 +618,10 @@ export function Viewer({ onImport, onSelectElement, onOpenHistory }: ViewerProps
           })()}
         </div>
       )}
-      <form
-        id="export-canvas-image"
+      <div
         className="artifact-strip"
-        onSubmit={(event) => {
-          event.preventDefault();
-          openShare();
-        }}
+        role="region"
+        aria-label="Materials strip"
       >
         <div className="strip-title">
           Materials <ChevronDown size={12} />
@@ -605,11 +630,11 @@ export function Viewer({ onImport, onSelectElement, onOpenHistory }: ViewerProps
         <button type="button" onClick={onImport}>Add material</button>
         <MaterialGallery artifacts={visibleArtifacts.filter(a => a.label.toLowerCase().includes(materialSearch.toLowerCase()))} />
         {id && (
-          <button type="submit" title="Export image" disabled={!canShare}>
+          <button type="button" title="Export image" disabled={!canShare} onClick={openShare}>
             <ThemeIcon name="export" size={16} />
           </button>
         )}
-      </form>
+      </div>
       <details className="material-library"><summary>Saved characters &amp; materials</summary>
         {libraryPages}
         <div className="artifact-list">

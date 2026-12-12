@@ -14,7 +14,19 @@ from badshop.session.session import Session
 
 TOOLS = frozenset({"text", "deepfry", "filter", "censor"})
 LASER = re.compile(r"\blaser[\s-]+eyes\b", re.IGNORECASE)
+QUOTED_LASER = re.compile(r"""(["'\u2018\u2019\u201c\u201d])[^"'\u2018\u2019\u201c\u201d]*\blaser[\s-]+eyes\b[^"'\u2018\u2019\u201c\u201d]*\1""", re.IGNORECASE)
+CAPTION_INTENT = re.compile(r"\b(caption|subtitle|headline|title|text|write|label|saying|says|words)\b", re.IGNORECASE)
+NEGATED_LASER = re.compile(r"\b(no|without|don'?t|do\s+not|never|remove)\s+(?:any\s+|the\s+)?laser[\s-]+eyes\b", re.IGNORECASE)
 ARTIFACT = re.compile(r"Artifact ID: ([0-9a-f]{64})$")
+
+
+def should_route_laser_eyes(text: str) -> bool:
+    """Only enter the face-laser workflow on unambiguous effect intent, never literal caption requests."""
+    if not LASER.search(text):
+        return False
+    if QUOTED_LASER.search(text) or CAPTION_INTENT.search(text) or NEGATED_LASER.search(text):
+        return False
+    return True
 NOT_APPLIED = ("error:", "rejected", "not run:")
 PROMPT = """You edit photos in BadShop with the supplied tools. Make one requested edit, then stop.
 Use the source image's artifact ID exactly as shown, without its label or brackets.
@@ -48,7 +60,7 @@ class LocalEditStrategy(Provider):
         user = messages[last_user]["content"]
         text = user[0].get("text", "") if isinstance(user, list) and user else user
         turn = messages[last_user + 1:]
-        if tools and isinstance(text, str) and LASER.search(text):
+        if tools and isinstance(text, str) and should_route_laser_eyes(text):
             return await self._laser(text, user, turn)
         result = next((item["content"] for item in reversed(turn) if item["role"] == "tool"), None)
         # Invalid image references never create a step. Give the model its validation result

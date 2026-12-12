@@ -2,7 +2,7 @@ import type { Connection, CoreEvent, MethodMap } from "./types";
 import { GLOBAL_EVENTS, PROTOCOL_VERSION, WIRE_SCHEMAS } from "./wire.generated";
 import type { DocumentContext } from "./wire.generated";
 import { counter, documentContext, object, parseFrame, validPayload } from "./protocol";
-import { binaryFrame, type BinaryArtifact } from './mediaWire';
+import { binaryFrame, type BinaryArchive, type BinaryArtifact } from './mediaWire';
 
 export function resolveCoreWsUrl(connection: Connection): string {
   if (connection.url === undefined) {
@@ -179,7 +179,7 @@ export class RpcClient {
             else if (object(msg.result) && "context" in msg.result &&
                 (!documentContext(msg.result.context) || msg.result.context.core_instance_id !== this.coreInstanceId))
               pending.reject(new RpcError("The response belongs to an invalid core or document."));
-            else if (media && (!pending.binary || !['artifacts.get', 'artifacts.frame'].includes(pending.method)))
+            else if (media && (!pending.binary || !['artifacts.get', 'artifacts.frame', 'session.download', 'remix.download'].includes(pending.method)))
               pending.reject(new RpcError('Unexpected binary response.'));
             else if (media && object(msg.result)) {
               const { data: _encoded, ...metadata } = msg.result;
@@ -278,6 +278,16 @@ export class RpcClient {
     // Protocol-1 cores without the capability remain readable during an app/core upgrade.
     const bytes = Uint8Array.from(atob(result.data), char => char.charCodeAt(0));
     return { meta: result.meta, mime: result.mime, blob: new Blob([bytes], { type: result.mime }), byteLength: bytes.length };
+  }
+  async archive<M extends 'session.download' | 'remix.download'>(
+    method: M,
+    params?: MethodMap[M][0],
+    signal?: AbortSignal,
+  ): Promise<BinaryArchive> {
+    const result = await this.request(method, params, signal, undefined, true);
+    if ('blob' in result) return result as unknown as BinaryArchive;
+    const bytes = Uint8Array.from(atob(result.data), char => char.charCodeAt(0));
+    return { filename: result.filename, mime: result.mime, blob: new Blob([bytes], { type: result.mime }), byteLength: bytes.length };
   }
   private rejectPending() {
     for (const p of this.pending.values()) {

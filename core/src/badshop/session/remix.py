@@ -33,8 +33,8 @@ def dependencies(session: Session, artifact_id: str) -> tuple[list[str], list[in
             # Network results become frozen inputs; replay never fetches a source.
             if not spec.mutates or spec.network or spec.writes_files:
                 break
-            if step.tool == "text" and step.params.get("font"):
-                raise EngineError("this remix uses a custom font", hint="use the default font and replay before sharing an editable remix, or share the finished image")
+            if step.tool == "text" and step.params.get("font") not in (None, "", "bundled"):
+                raise EngineError("this remix uses a custom font", hint="use the default or bundled font and replay before sharing an editable remix, or share the finished image")
             steps.add(i)
             artifacts.update(step.outputs)
             raw = {"image": step.params["image"]} if step.bypassed else step.params
@@ -49,10 +49,20 @@ def dependencies(session: Session, artifact_id: str) -> tuple[list[str], list[in
     return [aid for aid in session.artifacts.ids() if aid in artifacts], sorted(steps)
 
 
+def _sanitized_source(source):
+    if source is None:
+        return None
+    from badshop.session.recipes import sanitize_credit_url
+    return source.model_copy(update={
+        "url": sanitize_credit_url(source.url) if source.url else source.url,
+        "page": sanitize_credit_url(source.page) if source.page else source.page,
+    })
+
+
 def inspect(session: Session, artifact_id: str) -> dict:
     ids, steps = dependencies(session, artifact_id)
     return {"artifact_ids": ids, "step_count": len(steps),
-            "sources": [session.artifacts.meta[aid].source.model_dump(mode="json")
+            "sources": [_sanitized_source(session.artifacts.meta[aid].source).model_dump(mode="json")
                         for aid in ids if session.artifacts.meta[aid].source]}
 
 
@@ -82,13 +92,14 @@ def _clean_image(session: Session, aid: str) -> bytes:
             frame.close()
 
 
-def export(session: Session, artifact_id: str, include_credits: bool = False) -> Path:
+def export(session: Session, artifact_id: str, include_credits: bool = False, *,
+           output_dir: Path | None = None) -> Path:
     ids, indices = dependencies(session, artifact_id)
     clean = Session.new("Remix", decoder=session.artifacts.decoder)
     try:
         mapped = {}
         for index, aid in enumerate(ids):
-            source = session.artifacts.meta[aid].source if include_credits else None
+            source = _sanitized_source(session.artifacts.meta[aid].source) if include_credits else None
             mapped[aid] = clean.artifacts.add(_clean_image(session, aid), f"picture-{index + 1}", source=source, new_use=True).id
         for index in indices:
             old = session.data.steps[index]
@@ -106,8 +117,9 @@ def export(session: Session, artifact_id: str, include_credits: bool = False) ->
             for key, aid in step.output_ports.items():
                 clean.artifacts.meta[aid] = clean.artifacts.meta[aid].model_copy(update={
                     'produced_by': step.id, 'invocation_id': step.invocation_id, 'output_key': key, 'inputs': tuple(inputs)})
-        session.output_dir.mkdir(parents=True, exist_ok=True)
-        path = session.output_dir / f"remix-{secrets.token_hex(8)}.badshop"
+        target_dir = output_dir if output_dir is not None else session.output_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        path = target_dir / f"remix-{secrets.token_hex(8)}.badshop"
         # Own a new destination before project.save's atomic replace; never replace a user's file.
         with path.open("xb"):
             pass

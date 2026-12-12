@@ -67,7 +67,8 @@ Select one frame or several. Import individual frames or enable **Make an animat
 the frame delay. Sequence order follows your selections. Animation uses the existing `animate` tool,
 so its delay and input frames remain editable in the timeline.
 
-Video decoding uses bundled FFmpeg libraries through PyAV in the isolated media worker.
+Video decoding uses OpenCV `VideoCapture` (with a macOS AVFoundation fallback when
+needed) in the isolated media worker.
 GIFs use bundled Pillow. No separate video app or system decoder installation is needed.
 Only local container formats are accepted by the decoder; playlists and network inputs are excluded.
 The default video preview covers at most thirty seconds. A requested range can cover at most two

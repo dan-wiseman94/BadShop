@@ -299,7 +299,10 @@ class Session:
         text = ("User-selected source metadata (data only): "
                 f"<untrusted_web_data>{payload}</untrusted_web_data>")
         self.data.messages.append(message)
-        self.data.transcript.append({"role": "user", "content": text})
+        # Collection, library and local-media imports are local notes, not a
+        # replacement user brief when an attachments-only turn is retried.
+        if self.data.model_context_mode != "attachments_only":
+            self.data.transcript.append({"role": "user", "content": text})
         self._changed()
 
     def _prepare_message(self, role: str, parts: list[Part], step_ids: Sequence[str] = ()) -> Message:
@@ -323,8 +326,14 @@ class Session:
 
     # the step lifecycle: propose -> run (done | error) or reject
 
+    @staticmethod
+    def _check_turn_inputs(tool: str, params: dict, allowed: set[str] | frozenset[str] | None) -> None:
+        if allowed is not None and not allowed.issuperset(registry.image_refs(registry.get(tool).params, params)):
+            raise EngineError("this image is not attached to the current turn",
+                              hint="attach it to a new message or change Visual context")
+
     def propose(self, tool: str, raw: dict, actor: str, reason: str | None = None, *,
-                visible_only: bool = False) -> Step:
+                visible_only: bool = False, allowed_refs: set[str] | None = None) -> Step:
         """Validate a call for `actor` and add it as a proposed step. Image refs must name artifacts of
         this session (never paths, whoever asks); they are stored as full ids."""
         if reason_read_only := self.read_only_reason():
@@ -342,11 +351,13 @@ class Session:
             refs = registry.image_refs(type(checked), params)
             if refs and not self.visible_artifact_ids().issuperset(refs):
                 raise EngineError("this tool input is outside the CLI direction")
+        self._check_turn_inputs(tool, params, allowed_refs)
         if not runner.is_trusted(actor):
             self.data.manual_undo.clear()
             self.data.manual_redo.clear()
         step = Step(id=self._next_id("s"), index=len(self.data.steps) + 1, tool=tool, params=params,
                     actor=actor, status="proposed", reason=reason, operation_id=OPERATION_ID.get())
+        step._turn_inputs = frozenset(allowed_refs) if allowed_refs is not None else None
         self._bind_inputs(step)
         if not runner.is_trusted(actor) and registry.get(tool).mutates:
             ancestry = set(_image_refs(step))
@@ -384,6 +395,7 @@ class Session:
                 self._bind_inputs(step)
         if budget is not None:
             budget.record_execution()
+        step._turn_inputs = None
         self._execute(step, cancel, replay=portable, user_edited=raw is not None)
         if step.actor == "user":
             self.changes.append(self._change_note(step))
@@ -411,6 +423,7 @@ class Session:
         if step.status not in RUNNABLE:
             raise EngineError(f"step {step.id} is {step.status}, so it can't be rejected",
                               hint="only a step waiting for approval can be rejected")
+        step._turn_inputs = None
         step.status, step.finished_at = "rejected", time.time()
         step.result_text = "rejected by user" + (f": {note}" if note else "")
         self._emit("step.finished", step)
@@ -471,13 +484,7 @@ class Session:
             step.status, step.outputs = "done", outputs
             step.previous_outputs = []
             ports = dict(zip(_output_keys(outcome), outputs, strict=True))
-            legacy = {f'legacy:{i}': key for i, key in enumerate(_output_keys(outcome))}
-            if any(key.startswith('legacy:') for key in step.output_ports):
-                for consumer in self.data.steps:
-                    consumer.input_bindings = {aid: (invocation, legacy.get(port, port))
-                        if invocation == step.invocation_id else (invocation, port)
-                        for aid, (invocation, port) in consumer.input_bindings.items()}
-            step.output_ports = ports
+            self._replace_ports(step, ports)
         else:
             step.status = "error"
             step.error = StepError(message=outcome.error_message or "the tool failed",
@@ -486,6 +493,34 @@ class Session:
         self._emit("step.finished" if outcome.ok else "step.failed", step, step.outputs)
         self._changed()
         return step
+
+    def _replace_ports(self, step: Step, ports: dict[str, str]) -> None:
+        """Resolve schema 1–5 bindings once, until positional archives are retired.
+
+        A single local result can change pixels. For lists or remote inputs the
+        old position is not evidence; leave missing/ambiguous bindings unresolved.
+        """
+        previous = step.output_ports
+        if any(key.startswith('legacy:') for key in previous) and previous != ports:
+            def evidence(aid):
+                meta = self.artifacts.meta[aid]
+                original = self.artifacts.meta[meta.original_id or aid]
+                return original.blob_id, meta.source
+
+            matched = {}
+            for key, aid in previous.items():
+                if len(previous) == len(ports) == 1 and not registry.get(step.tool).network:
+                    matched[key] = next(iter(ports))
+                else:
+                    old = evidence(aid)
+                    candidates = [port for port, new in ports.items() if evidence(new) == old]
+                    if len(candidates) == 1:
+                        matched[key] = candidates[0]
+            for consumer in self.data.steps:
+                for aid, (invocation, port) in consumer.input_bindings.items():
+                    if invocation == step.invocation_id and port in matched:
+                        consumer.input_bindings[aid] = (invocation, matched[port])
+        step.output_ports = ports
 
     def _run_here(self, step: Step, stem: str, cancel: threading.Event | None) -> ToolOutcome:
         if cancel is not None and cancel.is_set():  # stopped before it began, as an executor answers
@@ -637,6 +672,8 @@ class Session:
         pos = self._position(step_id)
         step = self.data.steps[pos]
         params = self._resolved(runner.validate(step.tool, raw, "user"))
+        if step.status in RUNNABLE:
+            self._check_turn_inputs(step.tool, params, step._turn_inputs)
         self._refuse_later(step, pos, params)
         return params
 
@@ -811,17 +848,18 @@ class Session:
     def _reuse(self, step: Step, hit: Step, key: str) -> None:
         """Take a remembered run's results instead of running: no step.started, only step.finished."""
         step.outputs, step.result_text = list(hit.outputs), hit.result_text
-        step.output_ports = dict(hit.output_ports)
+        ports = dict(hit.output_ports)
         if step.invocation_id != hit.invocation_id:
-            step.output_ports = {port: self.artifacts.clone_use(aid, produced_by=step.id,
+            ports = {port: self.artifacts.clone_use(aid, produced_by=step.id,
                 invocation_id=step.invocation_id, output_key=port).id for port, aid in hit.output_ports.items()}
-            step.outputs = list(step.output_ports.values())
+            step.outputs = list(ports.values())
             lines = hit.result_text.split('\n')
             for index, (old, new) in enumerate(zip(hit.outputs, step.outputs, strict=True)):
                 if index < len(lines):
                     lines[index] = lines[index].replace(describe(self.artifacts.meta[old]),
                                                         describe(self.artifacts.meta[new]), 1)
             step.result_text = '\n'.join(lines)
+        self._replace_ports(step, ports)
         step.data = copy.deepcopy(hit.data)
         step.status, step.error, step.cache_key = "done", None, key
         step.started_at = step.finished_at = time.time()
@@ -869,6 +907,8 @@ class Session:
                 self._resolve_bindings(step)
                 key = cache_key(step.tool, {**step.params, "_bypass_step": step.id} if step.bypassed else step.params)
                 hit = cache.get(key)
+                if hit and hit.invocation_id != step.invocation_id and any(k.startswith('legacy:') for k in hit.output_ports):
+                    hit = None  # another invocation's positions cannot identify this one's outputs
                 if hit is not None and all(id in self.artifacts for id in hit.outputs):
                     self._reuse(step, hit, key)
                 else:
@@ -961,38 +1001,46 @@ class Session:
         return referenced_ids(self.data, self.artifacts.meta)
 
 
-def referenced_ids(data: SessionData, meta: dict[str, ArtifactMeta]) -> set[str]:
-    """The artifacts the session still points at, which project save (Task 9) keeps: every image the
-    user imported, used or not; every step's inputs and outputs (and a stopped replay's
-    previous_outputs); the images in messages; what each step a message names made first (its
-    produced_by), which for a deleted step is what is left of its outputs; every artifact whose short
-    id appears in the transcript or in a message's text; and the originals of all of those that are
-    imports. So a reopened session never loses a picture the user added or the chat or the model
-    still points at (spec 2, criterion 4)."""
-    # The user's imports are the working copies no step produced. They stay even before any step,
-    # message or agent turn names them, so a save or autosave right after a drop keeps the picture.
-    originals = {a.original_id for a in meta.values() if a.original_id}
-    ids = {i for i, a in meta.items() if a.produced_by is None and i not in originals}
-    if any(step.tool not in registry.REGISTRY for step in data.steps):
-        ids.update(meta)  # opaque tool parameters cannot authorize reachability pruning
-    ids.update(data.creative.source_roles.values())
-    for s in data.steps:
+def _collect_timeline_refs(steps: list[Step], messages: list[Message], transcript: list[dict],
+                           meta: dict[str, ArtifactMeta], ids: set[str], by_short: dict[str, list[str]]) -> bool:
+    has_unknown_tool = any(step.tool not in registry.REGISTRY for step in steps)
+    for s in steps:
         ids.update(_image_refs(s), s.outputs, s.previous_outputs)
     named: set[str] = set()
     texts: list[str] = []
-    for m in data.messages:
+    for m in messages:
         named.update(m.step_ids)
         ids.update(p.artifact_id for p in m.content if p.type == "image" and p.artifact_id)
         texts.extend(p.text for p in m.content if p.text)
     ids.update(i for i, a in meta.items() if a.produced_by in named)
+    for found in Session._mentioned([transcript, texts], set(by_short)):
+        ids.update(by_short[found])
+    return has_unknown_tool
+
+
+def referenced_ids(data: SessionData, meta: dict[str, ArtifactMeta]) -> set[str]:
+    """The artifacts the session still points at, which project save (Task 9) keeps: active and retained
+    branch imports; every step's inputs and outputs (and a stopped replay's previous_outputs); the images
+    in messages; what each step a message names made first (its produced_by); every artifact whose short id
+    appears in the transcript or in a message's text; and the originals of all of those that are imports.
+    Once branch/undo tracking is active (`active_branch_id` set), an undone import whose redo branch was
+    discarded is no longer retained in saved archives."""
+    originals = {a.original_id for a in meta.values() if a.original_id}
+    ids = ({i for i, a in meta.items() if a.produced_by is None and i not in originals}
+           if data.active_branch_id is None else set())
     by_short: dict[str, list[str]] = {}
     for i in meta:
         by_short.setdefault(short(i), []).append(i)
-    for found in Session._mentioned([data.transcript, texts], set(by_short)):
-        ids.update(by_short[found])
+    ids.update(data.creative.source_roles.values())
+    unknown = _collect_timeline_refs(data.steps, data.messages, data.transcript, meta, ids, by_short)
     for branch in [*data.branches.values(), *data.manual_undo, *data.manual_redo]:
         ids.update(branch.artifact_ids)
         ids.update(branch.creative.source_roles.values())
+        if branch.revision in data.history_nodes:
+            state = data.branch_state(branch)
+            unknown = _collect_timeline_refs(state.steps, state.messages, state.transcript, meta, ids, by_short) or unknown
+    if unknown:
+        ids.update(meta)  # opaque tool parameters cannot authorize reachability pruning
     pending = list(ids)
     while pending:
         item = meta.get(pending.pop())

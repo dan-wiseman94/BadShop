@@ -160,7 +160,11 @@ Both recovery slots are garbage-collection roots; unreferenced blobs receive a
 24-hour grace period, and unreadable metadata prevents collection.
 
 The in-memory session remains the mutation owner. Document events are buffered
-until the corresponding SQLite commit succeeds. Running-step admission commits
+until the corresponding SQLite commit succeeds. `session.get` reads the last committed
+projection plus live progress and approval state; it does not serialize an in-flight
+mutation. A durable intent alone is not a document head. Startup skips empty and
+receipt-only stores, and Restore carries forward the owning document's receipts.
+Running-step admission commits
 before worker execution; recovery turns interrupted running steps into explicit
 errors. Manual edit transactions lease their prospective undo root during these
 intermediate commits, then release it after installing the undo record.
@@ -197,7 +201,9 @@ requires an aged application marker and a demonstrably dead owning process.
 Media reads have two decode slots and at most 32 admitted requests. The negotiated
 `binary-artifact-v1` reply carries a bounded JSON header and raw encoded bytes over
 the existing authenticated WebSocket. It introduces no HTTP file endpoint. Legacy
-protocol-1 clients still receive base64 JSON. Media replies are limited to 64 MiB,
+protocol-1 clients still receive base64 JSON. Portable project uploads and project/remix
+replies share a 47 MiB ceiling so downloads can be uploaded again. Sending archive bytes
+is not a save acknowledgement. Image replies are limited to 64 MiB,
 encoded worker inputs to 256 MiB, and worker IPC frames to 512 MiB. The existing
 worker RSS limit is separate. Worker watchdogs cover blocked writes, partial reads,
 idle time and an absolute deadline. Core representation cache: 32 MiB; renderer

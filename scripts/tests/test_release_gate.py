@@ -240,6 +240,44 @@ class AcceptanceTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 gate.verify_github(self.root, REPO, value)
 
+    def test_acceptance_binds_run_identity_and_rejects_failed_actions_evidence_runs(self):
+        wrong_run = copy.deepcopy(self.acceptance)
+        wrong_run["run_id"] = 999
+        with self.assertRaisesRegex(ValueError, "run_id does not match"):
+            gate.verify_acceptance(self.root, REPO, TAG, wrong_run)
+        bad_digest = copy.deepcopy(self.acceptance)
+        bad_digest["platforms"]["windows-x64"]["signed_upgrade"]["evidence_sha256"] = "not-hex"
+        with self.assertRaisesRegex(ValueError, "Invalid evidence digest"):
+            gate.verify_acceptance(self.root, REPO, TAG, bad_digest)
+        value, _, api = self.github_fixture()
+        run_evidence = copy.deepcopy(self.acceptance)
+        run_evidence["platforms"]["windows-x64"]["signed_upgrade"]["evidence"] = (
+            f"https://github.com/{REPO}/actions/runs/777?check_suite_focus=true#step:3:1"
+        )
+        def failing_evidence_api(*args):
+            if args[1] == f"repos/{REPO}/actions/runs/777":
+                return {"status": "completed", "conclusion": "failure"}
+            return api(*args)
+        with patch.object(gate, "gh_json", side_effect=failing_evidence_api), patch.object(gate.subprocess, "run"):
+            with self.assertRaisesRegex(ValueError, "workflow run 777 did not succeed"):
+                gate.verify_github(self.root, REPO, value, run_evidence)
+
+    def test_cancelled_license_evidence_blocks_promotion(self):
+        _, _, api = self.github_fixture()
+        license_evidence = copy.deepcopy(self.acceptance)
+        license_evidence["licenses"]["linux-x64"]["pkg:cargo/example@1"]["evidence"] = (
+            f"https://github.com/{REPO}/actions/runs/888/attempts/2#artifacts"
+        )
+        value = gate.verify_acceptance(self.root, REPO, TAG, license_evidence)
+
+        def failing_license_api(*args):
+            if args[1] == f"repos/{REPO}/actions/runs/888/attempts/2":
+                return {"status": "completed", "conclusion": "cancelled"}
+            return api(*args)
+        with patch.object(gate, "gh_json", side_effect=failing_license_api), patch.object(gate.subprocess, "run"):
+            with self.assertRaisesRegex(ValueError, "workflow run 888 did not succeed"):
+                gate.verify_github(self.root, REPO, value, license_evidence)
+
 
 class ReleaseWorkflowTests(unittest.TestCase):
     def test_staging_refuses_published_assets_and_does_not_hide_api_failures(self):

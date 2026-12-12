@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "reac
 import { action, imageUrl, queries, useArtifact, useCoreQuery } from "../data";
 import { showError, useUI } from "../store";
 import { copyText } from "../native";
-import { DraftDecision, useDraftDecision } from "./DraftDecision";
+import { DraftDecision, type DraftAction, useDraftDecision } from "./DraftDecision";
 import { RpcError } from "../rpc";
 import { useEditorPreview } from "../useEditorPreview";
 import { EditorPreviewControls } from "./EditorPreviewControls";
@@ -61,7 +61,7 @@ export function QuickLayoutEditor({ session, step, layout, materials, disabled, 
   onFormats?: () => void;
   onDraft: (stepId: string | null) => void;
   onBrowse?: (target: MaterialTarget) => void;
-  ref?: Ref<() => Promise<boolean>>;
+  ref?: Ref<(action?: DraftAction) => Promise<boolean>>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [retainedImport, setRetainedImport] = useState(false);
@@ -227,6 +227,9 @@ export function QuickLayoutEditor({ session, step, layout, materials, disabled, 
 
   return <form className="quick-form" aria-label="Edit this joke" onSubmit={event => { event.preventDefault(); void apply(); }}>
     <h3>Edit this joke</h3>
+    {draft && <p role="status">Draft · Apply changes to update the saved image.</p>}
+    {!draft && Array.isArray(step.data?.truncated_fields) && step.data.truncated_fields.length > 0 &&
+      <p role="alert">Text was cut off: {step.data.truncated_fields.join(", ")}. Shorten it or choose another format.</p>}
     <label>Headline<textarea rows={2} value={String(params.title ?? "")} maxLength={titleLimit}
       disabled={unavailable} onChange={event => update({ title: event.target.value })} /></label>
     {layout.slots.map((slot, index) => {

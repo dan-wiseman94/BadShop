@@ -124,7 +124,7 @@ def _version(connection, *, create=False, path=None):
                 connection.backup(target)
                 if target.execute('PRAGMA integrity_check').fetchone() != ('ok',):
                     raise EngineError('recovery rollback copy failed verification')
-            with staged.open('rb') as file:
+            with staged.open('r+b') as file:
                 os.fsync(file.fileno())
             for index in range(1000):
                 candidate = backup if index == 0 else backup.with_name(f'{path.stem}.pre-v2.{index}.sqlite')
@@ -152,7 +152,7 @@ def _version(connection, *, create=False, path=None):
                           hint='keep this file and open it with a compatible BadShop version')
 
 
-def save(session, path: Path, *, operation=None):
+def save(session, path: Path, *, operation=None, extra_operations=()):
     # Import here avoids a second document validation/normalization implementation.
     from badshop.session import project
 
@@ -175,14 +175,18 @@ def save(session, path: Path, *, operation=None):
     if created_folder:
         sync_directory(path.parent.parent)
     blobs = BlobStore(path.parent / 'blobs')
-    # Validate existing content too: never commit a reference to a corrupted blob.
+    # Validate existing content once per unique digest in this commit: never commit a reference to a corrupted blob.
+    verified_digests: set[str] = set()
     for aid in keep:
         digest = session.artifacts.meta[aid].blob_id
+        if digest in verified_digests:
+            continue
         target = blobs.path(digest)
         if target.exists():
             blobs.verify(target, digest)
         else:
             blobs.put(session.artifacts.data(aid))
+        verified_digests.add(digest)
     creating = not path.exists()
     destination = path.with_name(f'.{path.name}.{secrets.token_hex(8)}.part') if creating else path
     try:
@@ -194,12 +198,16 @@ def save(session, path: Path, *, operation=None):
                 nodes = Nodes(connection)
                 root = nodes.put(payload)
                 connection.execute('INSERT OR REPLACE INTO head VALUES (1, ?)', (root,))
+                for inherited in extra_operations:
+                    connection.execute('INSERT OR IGNORE INTO operations VALUES (?, ?)',
+                                       (inherited['id'], _encoded(inherited)))
                 if operation is not None:
                     previous = connection.execute('SELECT body FROM operations WHERE id=?', (operation['id'],)).fetchone()
                     if previous and json.loads(previous[0])['fingerprint'] != operation['fingerprint']:
                         raise EngineError('operation identity was reused for another command')
                     connection.execute('INSERT OR REPLACE INTO operations VALUES (?, ?)',
                                        (operation['id'], _encoded(operation)))
+                if operation is not None or extra_operations:
                     _trim_receipt_results(connection)
                 # A retained branch/undo history is already in the current root.
                 # Reclaim old metadata without duplicating complete memberships.
@@ -253,13 +261,19 @@ def operation(path: Path, identity: str):
 
 
 def record_intent(path: Path, receipt: dict):
-    """Persist admission against the last committed head without waiting for a worker.
+    """Persist admission without writing a document head or waiting for a worker.
 
     Cancellation and document replacement must be able to signal a running worker
-    while it owns the document lock. This transaction never reads mutable session data.
+    while it owns the document lock. Leaving `head` untouched until a real document
+    mutation commits ensures a failed first command never displaces prior recovery.
     """
     try:
+        created_folder = not path.parent.exists()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if created_folder:
+            sync_directory(path.parent.parent)
         with contextlib.closing(sqlite3.connect(path)) as connection:
+            connection.execute(f'PRAGMA journal_mode={JOURNAL_MODE}')
             connection.execute(f'PRAGMA synchronous={SYNCHRONOUS}')
             _version(connection, create=True, path=path)
             with connection:
@@ -271,6 +285,66 @@ def record_intent(path: Path, receipt: dict):
     except (sqlite3.Error, OSError) as error:
         raise EngineError('could not record operation intent', hint=str(error)) from None
     return None
+
+
+def complete_operation(path: Path, receipt: dict) -> None:
+    """Record a terminal receipt when no document change has made this run recovery-eligible."""
+    try:
+        created_folder = not path.parent.exists()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if created_folder:
+            sync_directory(path.parent.parent)
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            connection.execute(f'PRAGMA journal_mode={JOURNAL_MODE}')
+            connection.execute(f'PRAGMA synchronous={SYNCHRONOUS}')
+            _version(connection, create=True, path=path)
+            with connection:
+                previous = connection.execute('SELECT body FROM operations WHERE id=?', (receipt['id'],)).fetchone()
+                if previous and json.loads(previous[0])['fingerprint'] != receipt['fingerprint']:
+                    raise EngineError('operation identity was reused for another command')
+                connection.execute('INSERT OR REPLACE INTO operations VALUES (?, ?)',
+                                   (receipt['id'], _encoded(receipt)))
+                _trim_receipt_results(connection)
+    except (sqlite3.Error, OSError) as error:
+        raise EngineError('could not commit operation receipt', hint=str(error)) from None
+
+
+def _is_uninitialized_empty(connection) -> bool:
+    """True for a freshly created SQLite file interrupted before schema initialization."""
+    connection.execute('PRAGMA trusted_schema=OFF')
+    version = connection.execute('PRAGMA user_version').fetchone()[0]
+    if version != 0:
+        return False
+    return connection.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone() is None
+
+
+def has_committed_document(path: Path) -> bool:
+    """True when `path` holds a committed recovery head rather than receipts alone."""
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as connection:
+        if _is_uninitialized_empty(connection):
+            return False
+        _version(connection)
+        row = connection.execute('SELECT root FROM head WHERE singleton=1').fetchone()
+        return row is not None
+
+
+def operations_for_document(path: Path, document_id: str | None = None) -> list[dict]:
+    """Read operation receipts from `path` so restoring a recovery preserves its receipt history."""
+    if not path.is_file() or path.suffix != '.sqlite':
+        return []
+    try:
+        with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as connection:
+            _version(connection)
+            if connection.execute('PRAGMA user_version').fetchone()[0] < 2:
+                return []
+            items = [json.loads(row[0]) for row in connection.execute('SELECT body FROM operations')]
+            if document_id is not None:
+                return [item for item in items if item.get('document_id') == document_id]
+            return items
+    except (sqlite3.Error, ValueError) as error:
+        raise EngineError('operation receipt storage is damaged or unreadable', hint=str(error)) from None
 
 
 def inspect(folder: Path) -> list[dict]:
@@ -286,6 +360,12 @@ def inspect(folder: Path) -> list[dict]:
                     raise EngineError('database integrity check failed')
                 row = connection.execute('SELECT root FROM head WHERE singleton=1').fetchone()
                 if row is None:
+                    if path.name == 'session.sqlite' and report['version'] >= 2:
+                        report['pending_operations'] = sum(json.loads(item[0]).get('status') == 'pending'
+                            for item in connection.execute('SELECT body FROM operations'))
+                        report['ok'] = True
+                        reports.append(report)
+                        continue
                     raise EngineError('no committed document')
                 payload = Nodes(connection).get(row[0])
                 from badshop.session import project
@@ -337,8 +417,14 @@ def collect(folder: Path, *, grace_seconds: float = 86400) -> None:
 
 def settle(path: Path) -> None:
     """Recover a hot rollback journal before moving a database after a crash."""
+    if path.is_file() and path.stat().st_size == 0:
+        companions = [path.with_name(path.name + suffix) for suffix in ('-journal', '-wal', '-shm')]
+        if not any(p.exists() for p in companions):
+            return
     try:
         with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + '?mode=rw', uri=True)) as connection:
+            if _is_uninitialized_empty(connection):
+                return
             _version(connection)
             connection.execute('SELECT root FROM head WHERE singleton=1').fetchone()
     except sqlite3.Error as error:
