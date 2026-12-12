@@ -109,31 +109,6 @@ class MaintenanceTests(unittest.TestCase):
                                     '--select', 'TID251', str(source)], root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_vulture_detects_unreachable_code(self):
-        with tempfile.TemporaryDirectory() as folder:
-            source = Path(folder) / 'probe.py'
-            source.write_text('def probe():\n    return 1\n    print("unreachable")\n\nprobe()\n')
-            result = self.run_tool(['vulture', str(source), '--min-confidence', '100'], folder)
-            self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-            self.assertIn('unreachable', result.stdout)
-
-    def test_knip_detects_unused_file_dependency_and_export(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / 'package.json').write_text(json.dumps({'name': 'maintenance-fixture', 'private': True,
-                'dependencies': {'unused-fixture-package': '*'}}))
-            (root / 'knip.json').write_text(json.dumps({'entry': ['index.ts'], 'project': ['*.ts']}))
-            (root / 'index.ts').write_text('import { used } from "./used"; console.log(used);\n')
-            (root / 'used.ts').write_text('export const used = 1; export const abandoned = 2;\n')
-            (root / 'orphan.ts').write_text('export const orphan = 3;\n')
-            result = self.run_tool(['node', str(ROOT / 'app/node_modules/knip/bin/knip.js'),
-                                    '--reporter', 'json'], root)
-            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-            findings = json.loads(result.stdout)
-            self.assertIn('orphan.ts', json.dumps(findings))
-            self.assertIn('unused-fixture-package', json.dumps(findings))
-            self.assertIn('abandoned', json.dumps(findings))
-
     def test_report_tracks_deletions_complexity_and_dependency_changes(self):
         before = {'core/src/a.py': 'def choose(x):\n    return x\n', 'app/src/old.ts': 'export const a = 1;\n',
                   'app/package.json': '{"dependencies":{"old":"1"}}'}

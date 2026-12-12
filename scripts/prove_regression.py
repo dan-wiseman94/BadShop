@@ -15,6 +15,14 @@ SOURCE = ROOT / "core" / "src"
 SERVER = "badshop/server/app.py"
 STATE = "core/tests/test_state_machines.py"
 PROBES = {
+    "archive-directory-limit": (
+        "badshop/archives.py", "or end[zipfile._ECD_ENTRIES_TOTAL] > members", "or False",
+        "core/tests/test_data_contracts.py::test_archive_preflight_data_contracts",
+    ),
+    "rpc-actor-guard": (
+        "badshop/server/rpc.py", 'if actors == "user" and not is_trusted(actor):', "if False:",
+        "core/tests/test_data_contracts.py::test_rpc_dispatcher_data_contracts",
+    ),
     "paste-size": (
         SERVER, "elif _pasted_size(data) > MAX_PASTE_BYTES:", "elif False:",
         "core/tests/test_server_app.py::test_a_pasted_image_has_the_import_limit_and_is_decoded_off_the_loop",
@@ -70,8 +78,13 @@ def prove(name: str, output: Path) -> dict:
         shutil.copytree(SOURCE, source, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (source / relative).write_text(text.replace(before, after), encoding="utf-8")
         mutant, report = run_test(source, test, output / f"{name}-guard-removed.log")
+    expected = (
+        ("untrusted-user-method", "rejected request reached the handler")
+        if name == "rpc-actor-guard"
+        else ("DID NOT RAISE",)
+    )
     return {"probe": name, "test": test, "baseline_exit": baseline, "mutant_exit": mutant,
-            "passed": mutant == 1 and "DID NOT RAISE" in report and "1 failed" in report}
+            "passed": mutant == 1 and all(token in report for token in expected) and "1 failed" in report}
 
 
 def main() -> int:

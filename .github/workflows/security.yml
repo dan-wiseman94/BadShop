@@ -6,6 +6,10 @@ on:
   schedule:
     - cron: '41 8 * * 1'
   workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,30 +19,53 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: ${{ (github.event_name == 'pull_request' && inputs.full != true) && '0' || '1' }}
+      - name: Check for changed audit inputs
+        id: changes
+        if: github.event_name == 'pull_request' && inputs.full != true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Only a successful, clean diff permits skipping the scans.
+          if git diff --quiet "$BASE" HEAD -- \
+              core/uv.lock core/pyproject.toml app/pnpm-lock.yaml app/package.json \
+              app/src-tauri/Cargo.lock app/src-tauri/Cargo.toml \
+              scripts/check_rust_advisories.py scripts/rust-advisories.json .github/workflows/security.yml; then
+            mkdir -p artifacts/security
+            echo '{"skipped": true, "reason": "no lockfile or manifest changes in PR"}' > artifacts/security/skipped.json
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        if: steps.changes.outputs.skip != 'true'
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: steps.changes.outputs.skip != 'true'
         with:
           node-version: 22
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.changes.outputs.skip != 'true'
         with:
           version: 10
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        if: steps.changes.outputs.skip != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.changes.outputs.skip != 'true'
         with:
           cache-directories: ~/.cargo/bin
           key: cargo-audit-0.22.2
       - name: Scan the exact Python lock, including optional and build groups
+        if: steps.changes.outputs.skip != 'true'
         run: |
           mkdir -p artifacts/security/python
           uv export --project core --locked --all-groups --no-emit-project --format pylock.toml -o artifacts/security/python/pylock.toml > artifacts/security/python/export.log
           uvx pip-audit==2.10.1 --locked artifacts/security/python --strict --format json --output artifacts/security/python.json
       - name: Scan all JavaScript dependencies
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.changes.outputs.skip != 'true' }}
         run: |
           pnpm --dir app install --frozen-lockfile --ignore-scripts
           pnpm --dir app audit --json > artifacts/security/javascript.json
       - name: Scan the exact Rust lock
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.changes.outputs.skip != 'true' }}
         run: |
           cargo install cargo-audit --version 0.22.2 --locked
           cargo audit --file app/src-tauri/Cargo.lock --json > artifacts/security/rust.json

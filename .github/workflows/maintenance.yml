@@ -4,6 +4,8 @@ on:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [main]
+  schedule:
+    - cron: '17 8 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +42,7 @@ jobs:
       - name: Guard negative controls and growth report tests
         run: uv run --project core --no-sync python scripts/maintenance_tests.py
       - name: Advisory unused symbols
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |
           mkdir -p artifacts/verification/maintenance
           pnpm --dir app exec knip --reporter markdown --no-exit-code > artifacts/verification/maintenance/knip.md
