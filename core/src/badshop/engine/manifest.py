@@ -43,9 +43,15 @@ ASSETS: tuple[Asset, ...] = (
           size=_COMIC.size, sha256=_COMIC.sha256),
     Asset("face_detection_yunet_2023mar.onnx", "YuNet face finder", faces.YUNET.url, 1,
           size=faces.YUNET.size, sha256=faces.YUNET.sha256),
-    Asset("rembg/u2net.onnx", "U2-Net background remover (the default)", _REMBG + "u2net.onnx", 168,
+    Asset("rembg/u2net.onnx", "U2-Net background remover", _REMBG + "u2net.onnx", 168,
           size=175997641, md5="60024c5c889badc19c04ad937298a77b", rembg_model="u2net",
           sha256="8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491"),
+    Asset("rembg/u2netp.onnx", "U2-Net-P background remover (lightweight)", _REMBG + "u2netp.onnx", 4,
+          size=4574861, md5="8e83ca70e441ab06c318d82300c84806", rembg_model="u2netp",
+          sha256="309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8"),
+    Asset("rembg/silueta.onnx", "Silueta background remover (compact)", _REMBG + "silueta.onnx", 42,
+          size=44173029, md5="55e59e0d8062d2f5d013f4725ee84782", rembg_model="silueta",
+          sha256="75da6c8d2f8096ec743d071951be73b4a8bc7b3e51d9a6625d63644f90ffeedb"),
     Asset("rembg/u2net_human_seg.onnx", "U2-Net background remover for people",
           _REMBG + "u2net_human_seg.onnx", 168,
           size=175997641, md5="c09ddc2e0104f800e3e1bb4652583d1f", rembg_model="u2net_human_seg",
@@ -104,7 +110,11 @@ def is_present(a: Asset) -> bool:
 
 
 def status() -> list[dict]:
-    return [{"name": a.name, "label": a.label, "approx_mb": a.approx_mb, "present": is_present(a)}
+    from badshop.engine.cutout import default_cutout_model
+
+    default = default_cutout_model()
+    return [{"name": a.name, "label": a.label + (" (the default)" if a.rembg_model == default else ""),
+             "approx_mb": a.approx_mb, "present": is_present(a)}
             for a in (*ASSETS, *vision_assets())]
 
 

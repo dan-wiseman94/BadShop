@@ -3,6 +3,32 @@ import { GLOBAL_EVENTS, PROTOCOL_VERSION, WIRE_SCHEMAS } from "./wire.generated"
 import type { DocumentContext } from "./wire.generated";
 import { counter, documentContext, object, parseFrame, validPayload } from "./protocol";
 import { binaryFrame, type BinaryArtifact } from './mediaWire';
+
+export function resolveCoreWsUrl(connection: Connection): string {
+  if (connection.url === undefined) {
+    const { port } = connection;
+    if (port === undefined || !Number.isInteger(port) || port < 1 || port > 65535)
+      throw new Error("Invalid core port.");
+    return `ws://127.0.0.1:${port}`;
+  }
+  const url = new URL(connection.url.trim());
+  if (url.protocol === "https:") url.protocol = "wss:";
+  if (url.protocol === "http:") url.protocol = "ws:";
+  if (url.protocol !== "wss:" &&
+      !(url.protocol === "ws:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+    throw new Error("Remote core connections require wss:// or https://.");
+  if (url.username || url.password || url.href.includes("#"))
+    throw new Error("Core URLs cannot contain credentials or fragments.");
+  return url.href === `${url.origin}/` ? url.origin : url.href;
+}
+
+export function deriveHealthUrl(wsUrl: string): string | null {
+  try {
+    const url = new URL(wsUrl);
+    if (url.protocol !== "wss:" && url.protocol !== "ws:") return null;
+    return `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}/healthz`;
+  } catch { return null; }
+}
 export class RpcError extends Error {
   constructor(
     message: string,
@@ -56,7 +82,7 @@ export class RpcClient {
     const generation = ++this.generation;
     this.status("connecting");
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${connection.port}`);
+      const ws = new WebSocket(resolveCoreWsUrl(connection));
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
       let welcomed = false;
@@ -81,7 +107,7 @@ export class RpcClient {
             "Restart the core and try again.",
           ),
         );
-      }, 10000);
+      }, connection.hosted ? 30_000 : 10_000);
       this.cancelConnect = () => {
         clearTimeout(timer);
         reject(new RpcError("Core connection was replaced."));

@@ -9,6 +9,7 @@ export type PickRequest = {
 };
 export type SelectedElement = { id: string; stepId: string; label: string; slotIndex?: number; focusText?: number };
 interface UIState {
+  waking: boolean;
   status: "starting" | "connecting" | "ready" | "disconnected" | "failed";
   logPath?: string;
   selectedStep: string | null;
@@ -37,6 +38,7 @@ interface UIState {
 }
 export const useUI = create<UIState>()((set) => ({
   status: "starting",
+  waking: false,
   selectedStep: null,
   selectedElement: null,
   selectedArtifact: null,

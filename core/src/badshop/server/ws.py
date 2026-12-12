@@ -9,11 +9,14 @@ import re
 import socket
 import sys
 from dataclasses import dataclass
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
+from urllib.parse import urlsplit
 
 from websockets.asyncio.server import Server, ServerConnection
 from websockets.asyncio.server import serve as ws_serve
 from websockets.exceptions import ConnectionClosed
+from websockets.datastructures import Headers
+from websockets.http11 import Request, Response
 from websockets.frames import CloseCode
 from pydantic import ValidationError
 
@@ -38,6 +41,42 @@ ORIGINS = [None, "tauri://localhost", "http://tauri.localhost", "https://tauri.l
            re.compile(r"http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]+")]
 
 log = logging.getLogger("badshop.server")
+
+
+def parse_allowed_origins(raw: Iterable[str]) -> list[str]:
+    origins = []
+    for item in raw:
+        origin = item.strip()
+        if not re.fullmatch(r"https?://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?", origin):
+            raise ValueError(f"invalid allowed origin {origin!r}: expected http(s)://host[:port]")
+        try:
+            urlsplit(origin).port  # validate the IPv6 literal and port range
+        except ValueError as error:
+            raise ValueError(f"invalid allowed origin {origin!r}: {error}") from error
+        origins.append(origin)
+    return origins
+
+
+class _HealthConnection(ServerConnection):
+    # websockets 16 rejects every method except GET before process_request and
+    # Request has no method field. Adapt only these two exact health routes.
+    _prefix: bytes | None = b""
+    health_method = "GET"
+
+    def data_received(self, data: bytes) -> None:
+        if self._prefix is not None:
+            data = self._prefix + data
+            for method in (b"HEAD", b"OPTIONS"):
+                route = method + b" /healthz"
+                if data.startswith((route + b" ", route + b"?")):
+                    self.health_method = method.decode("ascii")
+                    data = b"GET" + data[len(method):]
+                    break
+                if route.startswith(data):
+                    self._prefix = data
+                    return
+            self._prefix = None
+        super().data_received(data)
 
 
 @dataclass
@@ -218,12 +257,34 @@ async def _connection(app: CoreApp, token: str, clients: _Clients, ws: ServerCon
 
 
 async def serve(app: CoreApp, token: str, host: str = "127.0.0.1", port: int = 0, *,
-                sock: socket.socket | None = None) -> Server:
+                sock: socket.socket | None = None, allowed_origins: Sequence[str] | None = None) -> Server:
     """Listen for clients of `app` on host:port (port 0: a free one), or on `sock`, a socket that is
     already listening (main binds it before it makes the app). `close()` the returned server (it closes
     `sock` too), then `await wait_closed()`: every connection gets 1001, and it returns once every
     request has ended."""
     clients = _Clients()
+    origins = [*ORIGINS, *parse_allowed_origins(allowed_origins or ())]
+
+    def process_request(connection: _HealthConnection, request: Request) -> Response | None:
+        if request.path.partition("?")[0] != "/healthz":
+            return None
+        headers = Headers({"Cache-Control": "no-store", "Content-Type": "application/json", "Connection": "close"})
+        supplied = request.headers.get_all("Origin")
+        allowed = len(supplied) == 1 and any(
+            rule.fullmatch(supplied[0]) if isinstance(rule, re.Pattern) else rule == supplied[0]
+            for rule in origins
+        )
+        if allowed:
+            headers["Access-Control-Allow-Origin"] = supplied[0]
+            headers["Access-Control-Allow-Methods"] = "GET, HEAD, OPTIONS"
+            headers["Vary"] = "Origin"
+        if connection.health_method == "OPTIONS":
+            if supplied and not allowed:
+                return Response(403, "Forbidden", headers)
+            return Response(204, "No Content", headers)
+        body = json.dumps({"status": "ok", "version": __version__}).encode()
+        headers["Content-Length"] = str(len(body))
+        return Response(200, "OK", headers, b"" if connection.health_method == "HEAD" else body)
 
     async def handler(ws: ServerConnection) -> None:
         if clients.total >= MAX_CONNECTIONS:
@@ -237,7 +298,8 @@ async def serve(app: CoreApp, token: str, host: str = "127.0.0.1", port: int = 0
 
     where = {"sock": sock} if sock is not None else {"host": host, "port": port}
     # compression=None: on loopback deflate only costs CPU, and most payloads are base64 images anyway
-    return await ws_serve(handler, max_size=MAX_MESSAGE, compression=None, origins=ORIGINS, **where)
+    return await ws_serve(handler, max_size=MAX_MESSAGE, compression=None, origins=origins,
+                          create_connection=_HealthConnection, process_request=process_request, **where)
 
 
 def bound_port(server: Server) -> int:

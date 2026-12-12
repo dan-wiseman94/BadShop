@@ -22,6 +22,8 @@ from memstore import MemoryStore
 
 REMBG_MD5 = {  # rembg 2.0.x's own pins, and exactly the models cutout offers (never bria-rmbg)
     "u2net": "60024c5c889badc19c04ad937298a77b",
+    "u2netp": "8e83ca70e441ab06c318d82300c84806",
+    "silueta": "55e59e0d8062d2f5d013f4725ee84782",
     "u2net_human_seg": "c09ddc2e0104f800e3e1bb4652583d1f",
     "isnet-anime": "6f184e756bb3bd901c8849220a83e38e",
     "birefnet-general": "7a35a0141cbbc80de11d9c9a28f52697",
@@ -129,7 +131,7 @@ def test_asset_status_does_not_load_inference_runtime(homes):
     result = subprocess.run([sys.executable, "-c", """
 import sys
 from badshop.engine.manifest import status
-assert sum(not row["name"].startswith("local-vision/") for row in status()) == 7
+assert sum(not row["name"].startswith("local-vision/") for row in status()) == 9
 assert not any(name.split(".")[0] in {"rembg", "onnxruntime"} for name in sys.modules)
 """], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
@@ -198,6 +200,18 @@ def test_unknown_assets_and_models():
     with pytest.raises(EngineError, match="bria-rmbg is not a background remover badshop offers") as e:
         manifest.ensure_rembg_model("bria-rmbg")
     assert "birefnet-general" in e.value.hint
+
+
+def test_status_labels_only_the_default_cutout(homes, monkeypatch):
+    monkeypatch.setitem(sys.modules, "rembg", None)
+
+    def defaults():
+        return [row["name"] for row in manifest.status() if "(the default)" in row["label"]]
+
+    monkeypatch.delenv("BADSHOP_DEFAULT_CUTOUT_MODEL", raising=False)
+    assert defaults() == ["rembg/u2net.onnx"]
+    monkeypatch.setenv("BADSHOP_DEFAULT_CUTOUT_MODEL", "u2netp")
+    assert defaults() == ["rembg/u2netp.onnx"]
 
 
 def test_status_and_download(homes, monkeypatch):

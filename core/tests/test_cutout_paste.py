@@ -95,8 +95,8 @@ def test_cutout_and_paste_scale_16bit(tmp_path):
 
 
 def test_cutout_rejects_unlisted_model():
-    # Spec 5.1: exactly these four, never rembg's own default bria-rmbg (non-commercial weights).
-    assert typing.get_args(RembgModel) == ("u2net", "u2net_human_seg", "isnet-anime", "birefnet-general")
+    # Offer only the models with reviewed weights.
+    assert typing.get_args(RembgModel) == ("u2net", "u2netp", "silueta", "u2net_human_seg", "isnet-anime", "birefnet-general")
     store = MemoryStore()
     ref = store.add(Image.new("RGB", (50, 50)), "x.png")
     with pytest.raises(EngineError, match="bad parameters for cutout") as e:

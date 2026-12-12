@@ -7,7 +7,7 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Connection } from "./types";
-import { rpc } from "./rpc";
+import { resolveCoreWsUrl, rpc } from "./rpc";
 export const native = isTauri();
 async function setCaptureWindowHidden(hidden: boolean) {
   if (!native) return;
@@ -61,9 +61,28 @@ export async function getConnection(): Promise<Connection> {
     const token = query.get("core_token");
     if (port > 0 && port < 65536 && token) return { port, token };
   }
-  throw new Error(
+  return resolveHostedConnection({ VITE_BADSHOP_CORE_URL: import.meta.env.VITE_BADSHOP_CORE_URL });
+}
+
+export function resolveHostedConnection(env: Pick<ImportMetaEnv, "VITE_BADSHOP_CORE_URL">): Connection {
+  const configured = env.VITE_BADSHOP_CORE_URL?.trim();
+  if (!configured) throw new Error(
     "Open badshop in the desktop app. Browser development requires a local core connection.",
   );
+  const url = resolveCoreWsUrl({ url: configured, token: "" });
+  const key = `badshop.hosted.core_token:${url}`;
+  const page = new URL(location.href);
+  const hash = new URLSearchParams(page.hash.slice(1));
+  const supplied = hash.get("core_token");
+  if (supplied !== null) {
+    hash.delete("core_token");
+    page.hash = hash.toString();
+    history.replaceState(history.state, "", page);
+    if (supplied) sessionStorage.setItem(key, supplied);
+  }
+  const token = supplied || sessionStorage.getItem(key);
+  if (!token) throw new Error("Provide a hosted core token in the page URL fragment (#core_token=…).");
+  return { url, token, hosted: true };
 }
 export const onCoreStatus = (
   handler: (data: Connection & { state: string; attempt?: number }) => void,

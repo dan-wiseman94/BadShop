@@ -971,6 +971,9 @@ export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanc
   const [editorVersion, setEditorVersion] = useState(0);
   const [kind, setKind] = useState<Profile["kind"]>("api");
   const { data: assets } = useCoreQuery("assets.status");
+  const defaultCutout = assets?.find(
+    (asset) => asset.name.startsWith("rembg/") && asset.label.includes("(the default)"),
+  )?.name ?? "rembg/u2net.onnx";
   const { data: profiles } = useCoreQuery("providers.list");
   const { data: session } = useSession();
   const [choosing, setChoosing] = useState(false);
@@ -1097,7 +1100,7 @@ export function Welcome({ onQuick, onAdvanced }: { onQuick: () => void; onAdvanc
                   (asset) =>
                     !isLocalVision(asset) &&
                     (!asset.name.includes("rembg/") ||
-                      asset.name === "rembg/u2net.onnx"),
+                      asset.name === defaultCutout),
                 )
                 .map((asset) => (
                   <AssetRow asset={asset} key={asset.name} />

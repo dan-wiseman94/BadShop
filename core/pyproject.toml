@@ -9,7 +9,7 @@ dependencies = [
     "pi-heif>=1.4,<2",  # decode-only LGPL libheif/libde265 (no GPL x265): phone photos use the isolated image decoder
     "pypdfium2>=5.15.2,<6",  # bundled PDF renderer in the isolated media worker
     "dbus-fast>=5.2,<6; sys_platform == 'linux'",  # Wayland screenshot permission portal
-    "filelock>=4.2.9,<5",  # security floor for transitive model-cache locking
+    "filelock>=4.3.0,<5",  # security floor for transitive model-cache locking
     "numpy>=2.5; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     # Intel macOS wheels stop at these inference runtimes; numba requires NumPy <2.4.
     "numpy>=2.3,<2.4; sys_platform == 'darwin' and platform_machine == 'x86_64'",
