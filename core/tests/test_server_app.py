@@ -1528,7 +1528,7 @@ def test_assets_status_and_download_progress(env, monkeypatch):
     async def body(app):
         c = Client(app)
         status = await c.call("assets.status")
-        assert status and all(set(a) == {"name", "label", "approx_mb", "present"} for a in status)
+        assert status and all(set(a) == {"name", "label", "approx_mb", "present", "verified"} for a in status)
         name = status[0]["name"]
         assert await c.call("assets.download", name=name) == {"path": str(env / "data" / name)}
         await c.event("asset.progress", lambda p: p["done"] == 10)

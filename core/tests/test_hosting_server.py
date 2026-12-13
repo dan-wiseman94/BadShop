@@ -99,9 +99,9 @@ def test_invalid_allowed_origin(origin):
 def launches(env, monkeypatch):
     calls = []
 
-    async def capture(*args):
+    async def capture(*args, hosted):
         assert "BADSHOP_TOKEN" not in os.environ
-        calls.append(args)
+        calls.append((*args, hosted))
         return 0
 
     monkeypatch.setattr("badshop.server.main._serve", capture)
@@ -116,7 +116,8 @@ def test_desktop_ignores_hosting_environment(launches, monkeypatch):
     monkeypatch.setenv("BADSHOP_NO_STDIN_EOF", "1")
     monkeypatch.setenv("BADSHOP_ALLOWED_ORIGINS", ORIGIN)
     assert main(["serve"]) == 0
-    host, port, token, origins, ignore_eof = launches[0]
+    host, port, token, origins, ignore_eof, hosted = launches[0]
+    assert hosted is False
     assert (host, port, origins, ignore_eof) == ("127.0.0.1", 0, [], False)
     assert token and token != "secret"
 
@@ -126,6 +127,7 @@ def test_hosted_token_stays_out_of_child_environments(launches, monkeypatch):
     assert "BADSHOP_TOKEN" not in _cli_env(sys.executable)
     assert main(["serve", "--hosted", "--port", "0"]) == 0
     assert launches[0][2] == "secret"
+    assert launches[0][-1] is True
     assert "BADSHOP_TOKEN" not in os.environ
 
 
@@ -138,14 +140,14 @@ def test_hosted_cli_environment(launches, monkeypatch):
     monkeypatch.delenv("PORT", raising=False)
     origins = ["https://one.example", "https://two.example"]
     assert main(["serve"]) == 0
-    assert launches[-1] == ("::", 8000, "env-token", origins, True)
+    assert launches[-1] == ("::", 8000, "env-token", origins, True, True)
     monkeypatch.setenv("PORT", "8001")
     monkeypatch.setenv("BADSHOP_TOKEN", "env-token")
     assert main(["serve"]) == 0
     assert launches[-1][1] == 8001
     monkeypatch.setenv("BADSHOP_TOKEN", "env-token")
     assert main(["serve", "--host", "::1", "--port", "0", "--token", "cli", "--allowed-origin", ORIGIN]) == 0
-    assert launches[-1] == ("::1", 0, "cli", [*origins, ORIGIN], True)
+    assert launches[-1] == ("::1", 0, "cli", [*origins, ORIGIN], True, True)
 
 
 def test_hosted_cli_rejects_missing_token_and_invalid_origin(env, monkeypatch, capsys):

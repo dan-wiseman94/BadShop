@@ -56,7 +56,7 @@ RICH = {
              "size": 48, "color": "#ff00ff", "rotate": -1e-05, "margin": 0, "font": "ComicNeue-Bold.ttf", "fit_exact": True},
     "cutout": {"image": "a.png", "box": [10, 20, 110, 220], "model": "isnet-anime", "threshold": 200, "grow": 3,
                "no_ai": True, "oval": True, "sticker": 4, "sticker_color": "black"},
-    "paste": {"base": "a.png", "piece": "b.png", "at": [-10, 20], "anchor": "bottom", "width": 120.5,
+    "paste": {"hard_alpha": False, "base": "a.png", "piece": "b.png", "at": [-10, 20], "anchor": "bottom", "width": 120.5,
               "height": 80.0, "fit_box": [1, 2, 3, 4], "scale": 1.3, "rotate": -12.5, "flip": True, "repeat": 5,
               "region": [0, 0, 50, 50], "seed": -3},
     "draw": {"image": "a.png", "circle": [[10, 10, 5], [-1, -2, 3]], "arrow": [[0, 0, 10, 10]],
