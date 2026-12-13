@@ -194,7 +194,9 @@ test("local GIF frames, scanned regions and indexed folders import only selected
   await page.getByLabel("Crop bottom").fill("30");
   await page.getByRole("button", { name: "Import selected region" }).click();
   await expect(page.getByText(/image\(s\) added to Materials/)).toBeVisible();
-  await expect(page.locator(".attachments img")).toHaveCount(0);
+  const draft = page.getByLabel("Draft attachments", { exact: true });
+  await expect(draft).toHaveCount(1);
+  await expect(draft.locator("img")).toHaveCount(0);
   expect(Object.values((await core.call("session.get") as Session).artifacts).some(image => image.width === 40 && image.height === 30)).toBe(true);
   await page.getByRole("button", { name: "My folders" }).click();
   await page.getByLabel("Selected folder").fill(folder);

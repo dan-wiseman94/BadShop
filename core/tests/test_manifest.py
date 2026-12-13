@@ -218,14 +218,14 @@ def test_status_and_download(homes, monkeypatch):
     font = pin_local(monkeypatch, homes, "fonts/Anton-Regular.ttf", b"a font")
     rows = manifest.status()
     assert [r["name"] for r in rows] == [a.name for a in (*manifest.ASSETS, *manifest.vision_assets())]
-    assert rows[0] == {"name": font.name, "label": font.label, "approx_mb": 1, "present": False}
+    assert rows[0] == {"name": font.name, "label": font.label, "approx_mb": 1, "present": False, "verified": False}
     assert not any(r["present"] for r in rows)
     heard = []
     monkeypatch.setattr(assets, "PROGRESS", lambda *event: heard.append(event))
     path = manifest.download(font.name)
     assert path == homes / "data" / "fonts" / "Anton-Regular.ttf" and path.read_bytes() == b"a font"
     assert heard == [(font.name, 6, 6)]  # the event names the asset
-    assert [r["name"] for r in manifest.status() if r["present"]] == [font.name]
+    assert [r["name"] for r in manifest.status() if r["present"] and r["verified"]] == [font.name]
     path.write_bytes(b"short")  # cut short by an older version: not present, and a download heals it
     assert not manifest.is_present(font)
     assert manifest.download(font.name).read_bytes() == b"a font"

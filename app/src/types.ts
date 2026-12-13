@@ -26,9 +26,15 @@ export interface Session {
   /** Transient event-cache state, never sent to or saved by the core. */
   stream_text?: string;
   read_only_reason?: string | null;
+  model_context_mode?: "project" | "attachments_only";
+  retained_hidden_artifacts?: number;
+  context_preview_ids?: string[];
   provider_usage?: { requested_model?: string | null; actual_model?: string | null;
     input_tokens?: number | null; output_tokens?: number | null; duration_ms: number;
-    request_bytes: number; omitted_turns?: number } | null;
+    request_bytes: number; omitted_turns?: number;
+    turn_requests?: number | null; turn_duration_ms?: number | null;
+    turn_input_tokens?: number | null; turn_output_tokens?: number | null;
+    turn_missing_usage?: number | null; turn_request_bytes?: number | null } | null;
   id: string;
   name: string;
   path: string | null;
@@ -92,12 +98,15 @@ export interface Settings {
   tool_timeout_s: number;
   tool_memory_mb: number;
   fake_provider_script: string | null;
+  effective_output_dir?: string;
+  hosted_mode?: boolean;
 }
 export interface Asset {
   name: string;
   label: string;
   approx_mb: number;
   present: boolean;
+  verified?: boolean;
 }
 export interface Connection {
   port?: number;

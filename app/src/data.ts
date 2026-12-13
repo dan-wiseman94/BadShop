@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { BinaryArtifact } from './mediaWire';
 import { useStream } from './stream';
 import { deriveHealthUrl, resolveCoreWsUrl, rpc, RpcError } from "./rpc";
-import { useUI, showError } from "./store";
+import { useUI, showError, outputSelection } from "./store";
 import { getConnection, onCoreStatus } from "./native";
 import { WIRE_SCHEMAS } from './wire.generated';
 import type {
@@ -41,6 +41,10 @@ function showTurnOutcome(outcome: Params) {
       errorAction: outcome.reason === "provider_error" && outcome.retryable !== false ? "retry-turn" : null });
   else if (outcome.reason === "budget")
     useUI.getState().set({ error: "The agent reached the step limit for this turn. Send another message to continue, or raise Maximum steps per turn in Settings.", errorAction: null });
+  else if (outcome.reason === "request_budget")
+    useUI.getState().set({ error: "The agent reached the model-request limit for this turn. Review the steps so far and send another message to continue.", errorAction: null });
+  else if (outcome.reason === "time_budget")
+    useUI.getState().set({ error: "The agent reached the time limit for this turn. Review the steps so far and send another message to continue.", errorAction: null });
   else if (outcome.reason === "invalid_calls")
     useUI.getState().set({ error: "The agent stopped after repeated invalid tool calls. Check the failed steps, then send a clearer instruction or choose another model.", errorAction: null });
 }
@@ -128,12 +132,19 @@ function acceptSessionReplacement(
     ...session,
     stream_text: undefined,
   });
+  const finalStep = session.steps.slice().reverse().find((step) => step.status === "done" && step.outputs.length);
+  const artifacts = Object.values(session.artifacts ?? {});
+  const defaultArtifact = finalStep
+    ? outputSelection(finalStep)
+    : artifacts.slice().reverse().find((artifact) => artifact.original_id && !artifact.produced_by)?.id ??
+      artifacts.find((artifact) => !artifact.produced_by)?.id ??
+      null;
   ui.set({
     selectedStep:
       preserve && session.steps.some((step) => step.id === ui.selectedStep)
         ? ui.selectedStep
-        : null,
-    selectedArtifact: preserve && hasSelection ? selection : null,
+        : (finalStep?.id ?? null),
+    selectedArtifact: preserve && hasSelection ? selection : defaultArtifact,
     pick:
       preserve && ui.pick && session.artifacts[ui.pick.artifactId]
         ? ui.pick
@@ -193,7 +204,7 @@ export async function action<K extends keyof MethodMap>(
         );
     }
   }
-  if (["session.new", "session.open", "session.restore", "branches.create", "branches.switch", "chat.undo", "history.undo", "history.redo"].includes(method)) {
+  if (["session.new", "session.open", "session.upload", "session.restore", "branches.create", "branches.switch", "chat.undo", "history.undo", "history.redo"].includes(method)) {
     acceptSessionReplacement(value as Session);
   }
   const contract = WIRE_SCHEMAS.methods[method];
@@ -352,6 +363,10 @@ export function applyCoreEvent({ method, params, context }: CoreEvent) {
     void queries.invalidateQueries({ queryKey: ["sources.status"] });
 }
 export const WAKEUP_BANNER_DELAY_MS = 2500;
+let activeReconnect: (() => Promise<void>) | null = null;
+export async function reconnectCore() {
+  if (activeReconnect) await activeReconnect();
+}
 
 export function startCore() {
   let disposed = false;
@@ -483,8 +498,16 @@ export function startCore() {
       useUI.getState().set({ status: "starting" });
     }
   });
+  activeReconnect = async () => {
+    if (disposed) return;
+    failed = false;
+    attempt = 0;
+    useUI.getState().set({ error: null, errorAction: null });
+    await connect();
+  };
   void connect();
   return () => {
+    if (activeReconnect) activeReconnect = null;
     disposed = true;
     currentInstanceId = undefined;
     ++generation;

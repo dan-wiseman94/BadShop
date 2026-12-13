@@ -65,8 +65,38 @@ class Ports:
     def run(self, call, cancel=None):
         if call.tool != 'filter':
             return InProcessExecutor().run(call, cancel)
-        return ToolOutcome(True, [OutputRecord(name, png('red' if name == 'left' else 'blue'), name + '.png')
+        return ToolOutcome(True, [OutputRecord(name, png({'left': 'red', 'right': 'blue', 'other': 'yellow'}[name]), name + '.png')
                                   for name in self.names])
+
+
+@pytest.mark.parametrize('names, expected', [(['right', 'left'], 'done'), (['left', 'other'], 'error')])
+def test_schema_five_replay_binds_only_unambiguous_legacy_outputs(tmp_path, names, expected):
+    import json
+    executor = Ports()
+    session = Session.new(executor=executor)
+    source = session.import_image(png('green'), 'source.png')
+    producer = session.run_tool('filter', {'image': source.id, 'names': ['invert']}, 'user')
+    reader = session.run_tool('info', {'image': producer.output_ports['right']}, 'user')
+    path = project.save(session, tmp_path / 'current.badshop')
+    old = tmp_path / 'schema-five.badshop'
+    with zipfile.ZipFile(path) as current, zipfile.ZipFile(old, 'w') as archive:
+        payload = json.loads(current.read('session.json'))
+        payload['schema'] = 5
+        for step in payload['steps']:
+            for key in ('invocation_id', 'input_bindings', 'output_ports'):
+                step.pop(key)
+        for name in current.namelist():
+            archive.writestr(name, json.dumps(payload) if name == 'session.json' else current.read(name))
+    restored = project.open_project(old, executor=executor)
+    assert restored.step(reader.id).input_bindings[reader.params['image']][1] == 'legacy:1'
+    executor.names = names
+    restored.replay_from(producer.id, use_cache=False)
+    result = restored.step(reader.id)
+    assert result.status == expected
+    if expected == 'done':
+        assert restored.artifacts.data(result.params['image']) == png('blue')
+    else:
+        assert result.error and result.error.hint and 'choose another image' in result.error.hint
 
 
 def test_replay_follows_names_and_missing_output_stays_unresolved_after_reopen(tmp_path):

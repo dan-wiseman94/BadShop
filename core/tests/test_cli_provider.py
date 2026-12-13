@@ -713,6 +713,82 @@ def test_cli_rejection_preserves_budget_and_parallel_approvals_cannot_overspend(
     asyncio.run(body())
 
 
+def test_managed_cli_approval_cannot_substitute_an_unattached_image(fake, monkeypatch):
+    from badshop.engine.errors import EngineError
+    from badshop.mcp.proxy import CoreConnection
+    from test_server_app import Client
+
+    async def body():
+        app = CoreApp(Settings(approval_mode="ask_all"), executor_factory=lambda **_: InProcessExecutor())
+        server = await serve(app, "fixture-only")
+        url = f"ws://127.0.0.1:{bound_port(server)}"
+        app.set_connection(url, "fixture-only")
+        client = Client(app)
+        try:
+            current = profile(fake)
+            app._profiles[current.id] = current
+            await app._providers_select("user", current.id)
+            await app._session_set_context_mode("user", "attachments_only")
+            allowed = app.session.import_image((FIXTURES / "lincoln.png").read_bytes(), "selected")
+            other = app.session.import_image((FIXTURES / "trump.png").read_bytes(), "unattached")
+            results = []
+
+            async def turn(self, prompt, on_delta, on_event):
+                proxy = CoreConnection(url, self.cwd / "mcp-credential.json", "cli:claude")
+                results.append(await proxy.call("tools.run", {"tool": "view", "params": {"image": allowed.id}}))
+                return "Done"
+
+            monkeypatch.setattr(CLIProvider, "turn", turn)
+            await app._chat_send("user", "Show this", [allowed.id])
+            step = (await client.event("approval.needed"))["step"]
+            with pytest.raises(EngineError, match="not attached"):
+                await app._approval_respond("user", step["id"], "edit", {"image": other.id})
+            assert app._cli_gate.pending() == [step["id"]]
+            await app._approval_respond("user", step["id"], "reject")
+            await client.event("turn.finished")
+            assert results[0]["status"] == "rejected" and not results[0]["outputs"]
+        finally:
+            server.close()
+            await server.wait_closed()
+            await app.close()
+    asyncio.run(body())
+
+
+def test_attachments_only_starts_fresh_cli_without_resuming_project(fake, monkeypatch):
+    async def body():
+        app = CoreApp(Settings(), executor_factory=lambda **_: InProcessExecutor())
+        app.set_connection("ws://127.0.0.1:1234", "fixture-only")
+        profile_data = profile(fake)
+        app._profiles[profile_data.id] = profile_data
+        await app._providers_select("user", profile_data.id)
+        previous = app._make_provider(profile_data)
+        previous.session_id = "private-project-thread"
+        sessions = []
+
+        async def turn(self, prompt, on_delta, on_event):
+            sessions.append(self.session_id)
+            self.session_id = "previous-attachment-thread"
+            return "Done"
+
+        monkeypatch.setattr(CLIProvider, "turn", turn)
+        try:
+            await app._session_set_context_mode("user", "attachments_only")
+            await app._chat_send("user", "First", [])
+            task = app._turn
+            assert task is not None
+            await asyncio.wait_for(task, 10)
+            await app._chat_send("user", "Next", [])
+            task = app._turn
+            assert task is not None
+            await asyncio.wait_for(task, 10)
+            assert sessions == [None, None]
+            assert app._grants.get(previous.authorization_id) is None
+            assert not previous.cwd.exists()
+        finally:
+            await app.close()
+    asyncio.run(body())
+
+
 def test_resumed_and_retried_turns_identify_old_attached_artifacts(fake, monkeypatch):
     from PIL import Image
     import io

@@ -30,13 +30,16 @@ import { ImportSources } from "./components/ImportSources";
 import { sourceCard } from "./sourceCard";
 import { SaveChangesDialog, useSessionActions } from "./sessionActions";
 import { usePaneLayout } from "./layout";
-import { action, importBlob, queries, run, startCore, useCoreQuery, useSession } from "./data";
+import { action, importBlob, queries, readImportData, reconnectCore, run, startCore, useCoreQuery, useSession } from "./data";
+import { rpc } from "./rpc";
 import { outputSelection, useCanvasArtifact, useUI } from "./store";
 import {
   clipboardImage,
   clipboardText,
   copyText,
   diagnostics,
+  downloadBlob,
+  forgetHostedTokens,
   native,
   onFileDrop,
   pickImages,
@@ -114,6 +117,7 @@ export default function App() {
   const animatedCanvas = (canvasMeta?.frames ?? 1) > 1 || (canvasOriginal?.frames ?? 1) > 1;
   const { data: profiles } = useCoreQuery("providers.list");
   const ui = useUI(useShallow(({ chatDraft: _draft, setChatDraft: _setDraft, ...state }) => state));
+  const chatDraft = useUI((state) => state.chatDraft);
   const reducedMotion = useReducedMotion(ui.motion);
   useEffect(() => {
     document.documentElement.dataset.density = ui.density;
@@ -123,15 +127,35 @@ export default function App() {
   const [attachments, setAttachments] = useState<string[]>([]);
   const { workbench, widths, resize, reset, contentWidth } = usePaneLayout();
   const quickDraft = useRef<QuickDraftHandle>(null);
+  const [shareRequest, setShareRequest] = useState(0);
+  const projectUploadInput = useRef<HTMLInputElement>(null);
   const canvasPlacement = useRef<CanvasPlacement | null>(null);
   const inspectorDraft = useRef<() => Promise<boolean>>(null);
   const manualDraft = useRef<() => Promise<boolean>>(null);
-  const beforeChangingProject = useCallback(async () =>
-    (await quickDraft.current?.leave() ?? true) &&
-    (await inspectorDraft.current?.() ?? true) &&
-    (await manualDraft.current?.() ?? true), []);
-  const documents = useSessionActions(beforeChangingProject);
+  const beforeChangingProject = useCallback(async (intent?: "share" | "save" | "copy") => {
+    if (intent && quickDraft.current?.dirty) {
+      setCompactPane(quickDraft.current.inspector ? "steps" : "left");
+    }
+    return (await quickDraft.current?.leave(intent) ?? true) &&
+      (await inspectorDraft.current?.() ?? true) && (await manualDraft.current?.() ?? true);
+  }, []);
   const { data: settings } = useCoreQuery("settings.get");
+  const hostedMode = Boolean(settings?.hosted_mode);
+  const downloadProject = useCallback(async (cleanCopy = false, expectedRevision?: number) => {
+    const archive = await rpc.archive("session.download", {
+      clean_copy: cleanCopy,
+      ...(expectedRevision !== undefined ? { expected_revision: expectedRevision } : {}),
+    });
+    downloadBlob(archive.blob, archive.filename);
+    useUI.getState().set({ notice: `Download requested: ${archive.filename}. Check your browser downloads.` });
+    return true;
+  }, []);
+  const hostedSave = useCallback(
+    (_as: boolean, expected?: Session, cleanCopy = false) =>
+      downloadProject(cleanCopy, expected?.document_revision),
+    [downloadProject],
+  );
+  const documents = useSessionActions(beforeChangingProject, hostedMode ? hostedSave : undefined);
   const updates = useUpdates(() => documents.request({ kind: "close" }), settings?.no_remote ?? true);
   const updateModalOpen = updates.phase === "downloading" || updates.phase === "confirming" || updates.phase === "installing";
   const [welcome, setWelcome] = useState(() => !readPreference("welcome", ""));
@@ -255,7 +279,15 @@ export default function App() {
   useEffect(() => {
     if (previousSession.current && previousSession.current !== session?.id) {
       setAttachments([]);
-      useUI.getState().set({ selectedStep: null, selectedArtifact: null });
+      const state = useUI.getState();
+      const sel = state.selectedArtifact;
+      const valid = typeof sel === "string"
+        ? !!session?.artifacts[sel]
+        : !!sel && !!session?.steps.some((step) => step.invocation_id === sel.invocationId);
+      if (!valid) {
+        const finalStep = session?.steps.slice().reverse().find((step) => step.status === "done" && step.outputs.length);
+        state.set({ selectedStep: finalStep?.id ?? null, selectedArtifact: finalStep ? outputSelection(finalStep) : null });
+      }
     }
     previousSession.current = session?.id;
   }, [session?.id]);
@@ -355,7 +387,26 @@ export default function App() {
       void unlisten.then((fn) => fn());
     };
   }, [importBatch]);
-  const save = useCallback((as = false) => run(() => documents.save(as)), [documents.save]);
+  const save = useCallback((as = false, cleanCopy = false, browserCopy = false) => run(async () => {
+    if (useUI.getState().status !== "ready")
+      throw new Error("Wait for the core to reconnect before changing or saving the session.");
+    if (!(await beforeChangingProject("save"))) return false;
+    return browserCopy ? downloadProject(cleanCopy) : documents.save(as, undefined, cleanCopy);
+  }), [beforeChangingProject, documents.save, downloadProject]);
+  const openProjectAction = useCallback(() => {
+    if (hostedMode) {
+      projectUploadInput.current?.click();
+      return;
+    }
+    run(documents.open);
+  }, [documents.open, hostedMode]);
+  const requestShare = useCallback(() => {
+    run(async () => {
+      if (!(await beforeChangingProject("share"))) return;
+      setCompactPane("canvas");
+      setShareRequest(value => value + 1);
+    });
+  }, [beforeChangingProject]);
   useEffect(() => {
     if (!menu) return;
     const closeOutside = (event: PointerEvent) => {
@@ -416,12 +467,12 @@ export default function App() {
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
         event.preventDefault();
-        run(documents.open);
+        openProjectAction();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [save, documents.open, documents.pending, documents.cancel, addBlob, importSourceCard]);
+  }, [save, openProjectAction, documents.pending, documents.cancel, addBlob, importSourceCard]);
   useEffect(() => {
     if (!ui.notice) return;
     const timer = setTimeout(() => useUI.getState().set({ notice: null }), 6000);
@@ -565,12 +616,24 @@ export default function App() {
                 disabled={ui.status !== "ready" || session?.turn_running}
                 onClick={() => {
                   setMenu(false);
-                  run(documents.open);
+                  openProjectAction();
                 }}
               >
                 <ThemeIcon name="open" size={16} />
-                Open session<kbd>Ctrl O</kbd>
+                {hostedMode ? "Upload project…" : "Open session"}<kbd>Ctrl O</kbd>
               </button>
+              {!hostedMode && !native && (
+                <button
+                  disabled={ui.status !== "ready" || session?.turn_running}
+                  onClick={() => {
+                    setMenu(false);
+                    projectUploadInput.current?.click();
+                  }}
+                >
+                  <ThemeIcon name="open" size={16} />
+                  Upload .badshop file…
+                </button>
+              )}
               <button
                 disabled={ui.status !== "ready"}
                 onClick={() => {
@@ -579,19 +642,61 @@ export default function App() {
                 }}
               >
                 <ThemeIcon name="save" size={16} />
-                Save project<kbd>Ctrl S</kbd>
+                {hostedMode ? "Download project" : "Save project"}<kbd>Ctrl S</kbd>
               </button>
-              <Button
-                disabled={ui.status !== "ready"}
+              {!hostedMode && (
+                <Button
+                  disabled={ui.status !== "ready"}
+                  onClick={() => {
+                    setMenu(false);
+                    save(true);
+                  }}
+                  label="Save as…"
+                  icon="save"
+                  iconSize={15}
+                />
+              )}
+              {!hostedMode && !native && (
+                <Button
+                  disabled={ui.status !== "ready"}
+                  onClick={() => {
+                    setMenu(false);
+                    save(false, false, true);
+                  }}
+                  label="Download .badshop"
+                  icon="save"
+                  iconSize={15}
+                />
+              )}
+              {(session?.retained_hidden_artifacts ?? 0) > 0 && (
+                <Button
+                  disabled={ui.status !== "ready"}
+                  onClick={() => {
+                    setMenu(false);
+                    save(true, true);
+                  }}
+                  label={hostedMode ? "Download clean copy" : "Save clean copy…"}
+                  icon="save"
+                  iconSize={15}
+                />
+              )}
+              {hostedMode ? <Button
+                disabled={ui.status !== "ready" || !!session?.turn_running || !!session?.batch_running}
                 onClick={() => {
                   setMenu(false);
-                  save(true);
+                  run(async () => {
+                    if (!(await beforeChangingProject("save"))) return;
+                    const current = queries.getQueryData<Session>(["session.get"]);
+                    if (!current || current.context?.document_incarnation !== session?.context?.document_incarnation)
+                      throw new Error("The active project changed. Review it before saving.");
+                    const saved = await action("session.save_as", { expected_revision: current.document_revision });
+                    ui.set({ notice: `Saved on the server: ${saved.path}. Download a backup if storage is temporary.` });
+                  });
                 }}
-                label="Save as…"
+                label="Save project on server"
                 icon="save"
                 iconSize={15}
-              />
-              <Button
+              /> : <Button
                 onClick={() => {
                   setMenu(false);
                   run(async () => {
@@ -602,7 +707,7 @@ export default function App() {
                 label="Export recipe"
                 icon={FileJson}
                 iconSize={15}
-              />
+              />}
               <hr />
               <Button
                 onClick={() => {
@@ -709,13 +814,13 @@ export default function App() {
           </button>
           <button
             className="quiet"
-            title="Save project"
-            aria-label="Save project"
+            title={hostedMode ? "Download project" : "Save project"}
+            aria-label={hostedMode ? "Download project" : "Save project"}
             disabled={ui.status !== "ready"}
             onClick={() => save()}
           >
             <ThemeIcon name="save" size={18} />
-            <span>Save project</span>
+            <span>{hostedMode ? "Download project" : "Save project"}</span>
           </button>
           <button
             className="quiet"
@@ -727,9 +832,8 @@ export default function App() {
           </button>
           <Button
             className="export"
-            type="submit"
-            form="export-canvas-image"
-            onClick={() => setCompactPane("canvas")}
+            type="button"
+            onClick={requestShare}
             title="Share the image shown on the canvas"
             disabled={ui.status !== "ready" || !canvas.id || !!ui.pick || !!ui.canvasDraft}
             label="Share"
@@ -802,20 +906,78 @@ export default function App() {
           <Button onClick={() => setRestoreDismissed(true)} label="Dismiss" />
         </div>
       )}
+      {(session?.pending_approvals.length ?? 0) > 0 &&
+        (workspace !== "advanced" || showTask || dockMaterials || ((compact || split) && currentPane !== "left")) && (
+        <div className="restore-banner pending-approval-banner" role="status">
+          <span>
+            AI art director is waiting for your approval ({session!.pending_approvals.length} step{session!.pending_approvals.length === 1 ? "" : "s"}).
+          </span>
+          <Button
+            className="primary"
+            onClick={() => {
+              chooseWorkspace("advanced");
+              setStudioOpen(false);
+              setTaskVisible(false);
+              setAiOpen(true);
+              setCompactPane("left");
+            }}
+            label="Review approval"
+          />
+        </div>
+      )}
       {disconnected && (
         <main className="core-error">
           <AlertTriangle size={40} />
           <h1>{ui.status === "failed" ? "The core could not start." : "The core connection was lost."}</h1>
-          <p>Your session is autosaved after every step. Restart the core to continue.</p>
+          <p>
+            {native
+              ? "Your session is autosaved after every step. Reconnect or restart the core to continue."
+              : "Your session is autosaved on the connected core after every step. Reconnect in place to keep your unsent drafts."}
+          </p>
           {ui.logPath && <code>{ui.logPath}</code>}
+          {chatDraft.trim() && (
+            <div className="unsent-draft-salvage" role="region" aria-label="Preserved chat draft">
+              <p><strong>Unsent chat draft preserved in this window:</strong></p>
+              <pre>{chatDraft}</pre>
+              <Button
+                onClick={() =>
+                  run(async () => {
+                    await copyText(chatDraft);
+                    ui.set({ notice: "Chat draft copied" });
+                  })
+                }
+                label="Copy chat draft"
+                icon={Copy}
+                iconSize={15}
+              />
+            </div>
+          )}
           <div>
-            <Button
-              className="primary"
-              onClick={() => run(restart)}
-              label="Restart core"
-              icon={RefreshCw}
-              iconSize={16}
-            />
+            {native ? (
+              <>
+                <Button
+                  className="primary"
+                  onClick={() => run(restart)}
+                  label="Restart core"
+                  icon={RefreshCw}
+                  iconSize={16}
+                />
+                <Button
+                  onClick={() => run(reconnectCore)}
+                  label="Reconnect"
+                  icon={RefreshCw}
+                  iconSize={16}
+                />
+              </>
+            ) : (
+              <Button
+                className="primary"
+                onClick={() => run(reconnectCore)}
+                label="Reconnect"
+                icon={RefreshCw}
+                iconSize={16}
+              />
+            )}
             <Button
               onClick={() =>
                 run(async () => {
@@ -827,6 +989,15 @@ export default function App() {
               icon={Copy}
               iconSize={16}
             />
+            {hostedMode && (
+              <Button
+                onClick={() => {
+                  forgetHostedTokens();
+                  ui.set({ notice: "Cleared saved hosted token" });
+                }}
+                label="Forget hosted token"
+              />
+            )}
           </div>
         </main>
       )}
@@ -941,7 +1112,7 @@ export default function App() {
           onReset={reset}
         />}
         <FeatureBoundary key={`viewer-${ui.documentGeneration}`} name="Image viewer" className="viewer pane">
-        <Viewer onImport={() => setImportOpen(true)} onOpenHistory={() => {
+        <Viewer shareRequest={shareRequest} onRequestShare={requestShare} beforeCopy={() => beforeChangingProject("copy")} onImport={() => setImportOpen(true)} onOpenHistory={() => {
           setHistoryView(true);
           setHistory(true);
           setCompactPane("steps");
@@ -1008,7 +1179,7 @@ export default function App() {
           {wakeupMessage ?? (session?.turn_running
             ? "Agent working"
             : ui.status === "ready"
-              ? "Connected"
+              ? (hostedMode ? "Connected · Hosted server" : "Connected")
               : "Starting core…")}
         </span>
       </footer>
@@ -1023,7 +1194,14 @@ export default function App() {
       )}
       {homeOpen && !documents.pending && <ProjectHome onClose={() => setHomeOpen(false)}
         onNew={() => { setHomeOpen(false); setNewSessionOpen(true); }}
-        onBrowse={async () => { if (await documents.open()) setHomeOpen(false); }}
+        onBrowse={async () => {
+          if (hostedMode) {
+            setHomeOpen(false);
+            projectUploadInput.current?.click();
+            return;
+          }
+          if (await documents.open()) setHomeOpen(false);
+        }}
         onOpen={async path => { if (await documents.request({ kind: "open", path })) setHomeOpen(false); }}
         onRestore={async () => { if (await documents.request({ kind: "restore" })) setHomeOpen(false); }} />}
       {ui.settingsOpen && !documents.pending && !updateModalOpen && <Settings updates={updates} initialTab={ui.settingsAssets ? "assets" : settingsSection} onRestore={() => {
@@ -1042,7 +1220,11 @@ export default function App() {
         onBeforeChange={beforeChangingProject} onViewImage={() => setCompactPane("canvas")} />}
       <SaveChangesDialog actions={documents} />
       {welcome && ui.status === "ready" && !ui.settingsOpen && !documents.pending && (
-        <Welcome onQuick={() => { setCompactPane("left"); closeWelcome("quick"); }} onAdvanced={() => closeWelcome("advanced")} />
+        <Welcome
+          onQuick={() => { setCompactPane("left"); closeWelcome("quick"); }}
+          onAdvanced={() => closeWelcome("advanced")}
+          onImportPicture={() => { setCompactPane("left"); closeWelcome("quick"); importImages(); }}
+        />
       )}
       {dragging && (
         <div className="drop-overlay">
@@ -1059,6 +1241,23 @@ export default function App() {
           </button>
         </div>
       )}
+      <input
+        className="sr-only"
+        ref={projectUploadInput}
+        aria-label="Upload project file"
+        type="file"
+        accept=".badshop,application/x-badshop,application/zip"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) {
+            run(async () => {
+              const data = await readImportData(file);
+              await documents.request({ kind: "upload", data, name: file.name });
+            });
+          }
+          event.target.value = "";
+        }}
+      />
       <input
         className="sr-only"
         ref={fileInput}

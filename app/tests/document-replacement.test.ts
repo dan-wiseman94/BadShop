@@ -11,6 +11,7 @@ const session: MethodMap['session.get'][1] = {
   artifacts: {},
   steps: [],
   schema: 5, name: "Test", created_at: 0, provider_profile_id: null, approval_mode: "ask_all",
+  model_context_mode: "project", retained_hidden_artifacts: 0, context_preview_ids: [],
   transcript: [], active_branch_id: null, recipes: [], undo_branch_id: null,
   pause_before_finish: false, context: { core_instance_id: "core", document_id: "same-session",
     document_incarnation: "open", branch_id: null, revision: 1, event_seq: 0 },

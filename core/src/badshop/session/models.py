@@ -73,6 +73,8 @@ class StepError(BaseModel):
 
 
 class Step(BaseModel):
+    # Only the live proposal can authorize an approval edit. Never serialize this capability.
+    _turn_inputs: frozenset[str] | None = PrivateAttr(default=None)
     id: str  # "s1", "s2", ...
     invocation_id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")
     operation_id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
@@ -162,6 +164,7 @@ class SessionData(BaseModel):
     manual_undo: list[BranchSnapshot] = Field(default_factory=list, max_length=30)
     manual_redo: list[BranchSnapshot] = Field(default_factory=list, max_length=30)
     pause_before_finish: bool = False
+    model_context_mode: Literal["project", "attachments_only"] = "project"
 
     @field_validator('recipes')
     @classmethod

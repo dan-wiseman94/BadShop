@@ -84,6 +84,27 @@ export function resolveHostedConnection(env: Pick<ImportMetaEnv, "VITE_BADSHOP_C
   if (!token) throw new Error("Provide a hosted core token in the page URL fragment (#core_token=…).");
   return { url, token, hosted: true };
 }
+
+export function forgetHostedTokens() {
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith("badshop.hosted.core_token:")) sessionStorage.removeItem(key);
+  }
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
 export const onCoreStatus = (
   handler: (data: Connection & { state: string; attempt?: number }) => void,
 ) =>

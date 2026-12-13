@@ -103,10 +103,31 @@ def asset_path(a: Asset) -> Path:
     return Path(os.path.expanduser(home)) / "models" / a.rembg_model / f"{a.rembg_model}.onnx"
 
 
+_VERIFIED_CACHE: dict[tuple[str, int, int], bool] = {}
+
+
 def is_present(a: Asset) -> bool:
-    """True when cached() would not download it (the same test: a file of the pinned size)."""
+    """True when a file of the pinned byte size is present on disk."""
     path = asset_path(a)
     return path.is_file() and (a.size is None or path.stat().st_size == a.size)
+
+
+def is_verified(a: Asset) -> bool:
+    """True when the on-disk file passes its pinned size and checksum verification (cached by mtime/size)."""
+    path = asset_path(a)
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    if not path.is_file() or (a.size is not None and st.st_size != a.size):
+        return False
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    cached_ok = _VERIFIED_CACHE.get(key)
+    if cached_ok is not None:
+        return cached_ok
+    ok = assets._valid_file(path, a.sha256, a.size, a.md5)
+    _VERIFIED_CACHE[key] = ok
+    return ok
 
 
 def status() -> list[dict]:
@@ -114,7 +135,7 @@ def status() -> list[dict]:
 
     default = default_cutout_model()
     return [{"name": a.name, "label": a.label + (" (the default)" if a.rembg_model == default else ""),
-             "approx_mb": a.approx_mb, "present": is_present(a)}
+             "approx_mb": a.approx_mb, "present": is_present(a), "verified": is_verified(a)}
             for a in (*ASSETS, *vision_assets())]
 
 

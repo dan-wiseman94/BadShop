@@ -11,6 +11,7 @@ export function SourceSettings() {
   const { data: sources = [] } = useCoreQuery("sources.status");
   const { data: cache, refetch: refreshCache } = useCoreQuery("cache.status");
   if (!settings) return null;
+  const hosted = Boolean(settings.hosted_mode);
   const update = (values: Record<string, unknown>) => run(() => action("settings.set", { values }));
   return (
     <details>
@@ -46,12 +47,14 @@ export function SourceSettings() {
           checked={settings.no_remote ?? false}
           onChange={(e) => update({ no_remote: e.target.checked })}
         />{" "}
-        Local only (block downloads and cloud providers)
+        {hosted
+          ? "Server-only mode (block remote downloads and cloud providers from the connected server)"
+          : "Local only (block downloads and cloud providers)"}
       </label>
       <p className="muted">
-        Imported pixels and local tools remain available. Local chat requires a provider at localhost,
-        127.0.0.1 or ::1. This setting controls BadShop network calls; external CLI tools are disabled in this
-        mode.
+        {hosted
+          ? "Your browser remains connected to the hosted processing server, while blocking outbound discovery downloads and cloud AI providers from that server."
+          : "Imported pixels and local tools remain available. Local chat requires a provider at localhost, 127.0.0.1 or ::1. This setting controls BadShop network calls; external CLI tools are disabled in this mode."}
       </p>
       <label>
         <input
@@ -134,8 +137,9 @@ export function SourceSettings() {
       ))}
       <h3>Source credentials</h3>
       <p>
-        Saved keys use your OS keychain. Environment variables take precedence. Keys never enter projects or
-        asset packs.
+        {hosted
+          ? "Saved keys are stored on the connected processing server, not in your browser. Environment variables on that server take precedence. Keys never enter projects or asset packs."
+          : "Saved keys use your OS keychain. Environment variables take precedence. Keys never enter projects or asset packs."}
       </p>
       <SelectField
         label="Source key"
@@ -149,7 +153,7 @@ export function SourceSettings() {
           run(async () => {
             await action("sources.key", { source, api_key: key });
             setKey("");
-            setNotice("Saved to the OS keychain.");
+            setNotice(hosted ? "Saved on the connected processing server." : "Saved to the OS keychain.");
           })
         }
         label="Save source key"

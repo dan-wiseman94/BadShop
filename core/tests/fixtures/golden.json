@@ -867,6 +867,25 @@
     "Trading card: 1 images in 1 editable slots"
    ],
    "data": {
+    "text_fit": {
+     "title": {
+      "status": "fit",
+      "requested_size": 45,
+      "used_size": 45,
+      "omitted_chars": 0
+     },
+     "captions": [
+      {
+       "slot": 0,
+       "name": "Character",
+       "status": "fit",
+       "requested_size": 28,
+       "used_size": 28,
+       "omitted_chars": 0
+      }
+     ]
+    },
+    "truncated_fields": [],
     "layout": {
      "id": "trading-card",
      "name": "Trading card",
@@ -913,6 +932,33 @@
     "Two-panel conversation: 1 images in 2 editable slots"
    ],
    "data": {
+    "text_fit": {
+     "title": {
+      "status": "fit",
+      "requested_size": 45,
+      "used_size": 45,
+      "omitted_chars": 0
+     },
+     "captions": [
+      {
+       "slot": 0,
+       "name": "Image 1",
+       "status": "fit",
+       "requested_size": 28,
+       "used_size": 28,
+       "omitted_chars": 0
+      },
+      {
+       "slot": 1,
+       "name": "Image 2",
+       "status": "fit",
+       "requested_size": 28,
+       "used_size": 28,
+       "omitted_chars": 0
+      }
+     ]
+    },
+    "truncated_fields": [],
     "layout": {
      "id": "comic",
      "name": "Two-panel conversation",

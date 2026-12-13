@@ -5,29 +5,26 @@
 These are real captures of the source interface, not mockups. The browser renders
 the same React UI used by the desktop shell. Installed releases may differ.
 
-## The workbench
+## Start with your picture
 
-![Dark workbench showing a conversation, deep-fried Lincoln image and editable deepfry step](badshop.png)
+Choose **Start with my picture** to import a file, or **Start with a quick idea**
+to try the bundled pigeon. **Connect AI** is optional. In **Two panels, one bad
+decision**, choose the second picture before making the comic.
 
-The left panel holds chat and approvals. The center shows the selected image,
-Before/After controls and imported/output thumbnails. The right **Steps** panel
-records tool calls and exposes the selected step's parameters. Here, Seed `11`
-has been applied and replayed. The header selects a provider and approval policy,
-opens settings and exports the selected image.
+![The two-panel Quick idea, showing the second caption, a picture picker, and the finished pigeon and Lincoln comic](stage-1366x768.png)
 
-The conversation is a scripted demonstration. A live model was not contacted;
-the image effect, approval, replay and project operations ran through the real core.
-Follow [manual editing](../tutorials/edit-and-replay.md) or
-[AI art direction](../tutorials/art-director.md) to use these controls.
+At 1366 × 768, edit the headline or a caption alongside the picture. **Apply changes**
+updates the result. **Duplicate take** keeps the first version for comparison.
+Use **Copy image** for a chat or **Share** to inspect the revision and save a file.
 
-## Quick ideas
+## Short windows
 
-![Light Quick ideas view with a pigeon error-dialog layout and revised punchline](quick-idea.png)
+![At 900 × 600, the Canvas tab displays both panels and the Copy, Before, After and Fit controls](stage-900x600-split.png)
 
-Choose a card, use the bundled pigeon or your own picture, then revise the caption.
-**Keep this take & make a variant** preserves a branch for comparison. This capture
-shows the completed caption revision and successful clipboard-copy notice.
-The [first tutorial](../tutorials/first-shitpost.md) follows this exact example.
+**Canvas** gives the picture room. **Ideas** returns to the caption and picture
+controls. **Edit → Inspector** opens the same layout in the advanced workspace.
+The material controls below the picture scroll with the viewer. See the
+[Quick idea tutorial](../tutorials/first-shitpost.md) or [manual editing](../tutorials/edit-and-replay.md).
 
 ## Manual tool palette
 
@@ -48,7 +45,13 @@ separate creative styles, palettes and layouts that do affect output.
 
 ## Capture notes
 
-Captured 2026-11-12 from source revision
+The two `stage-*.png` captures are from the Windows Chromium run of
+[the short-window and project round-trip test](../../app/e2e/decision-review-remediation.spec.ts)
+on 2026-12-12, with the working changes based on `51e0b67`. The test checks canvas
+bounds and exact output bytes, applies a caption through Share, downloads the PNG,
+then downloads and reopens the editable project. It uses no live provider.
+
+The remaining legacy example files and theme controls were captured 2026-11-12 from source revision
 `0986dbda4059bb3ad81d358a71e8126a8e00d684` using Chromium on Arch Linux/WSL.
 Full-window captures are 1440 × 960; the theme grid is 615 × 651. PNGs are copied
 directly from Playwright output without image-generation or retouching.
@@ -76,6 +79,7 @@ Use an isolated worktree with its own dependencies and the
 [development setup](../development.md). From its root on Linux:
 
 ```sh
+./verify.sh browser --browser-test e2e/decision-review-remediation.spec.ts --test-name "stage visibility" --output artifacts/verification/docs-stage
 ./verify.sh browser --browser-test e2e/controller.spec.ts --test-name "chat, approval, edit, replay" --output artifacts/verification/docs-controller
 ./verify.sh browser --browser-test e2e/quick-share.spec.ts --test-name "a new user makes" --output artifacts/verification/docs-quick
 ./verify.sh browser --browser-test e2e/retro.spec.ts --test-name "dark interface skin" --output artifacts/verification/docs-theme
@@ -86,7 +90,7 @@ On Windows, replace `./verify.sh` with
 single existing workflow. Use fresh output directories for another capture run.
 
 Inspect the PNGs under each output directory's `browser/` subfolders. Copy
-`badshop.png` and `quick-idea.png` here; copy `theme-dark-tools.png` as `tools.png`
+`stage-1366x768.png` and `stage-900x600-split.png` here; for the legacy examples copy `badshop.png`, `quick-idea.png` and `theme-dark-tools.png` as `tools.png`
 and `theme-dark-picker.png` as `themes.png`. Check readability and absence of private
 data, then update the revision, date, dimensions and captions above. Keep full
 verification evidence under `artifacts/verification/`, not in this image folder.

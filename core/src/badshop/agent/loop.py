@@ -32,6 +32,8 @@ class TurnConfig:
     approval_mode: str = "ask_changes"  # read at every call: the server can switch it mid-turn
     step_budget: int = 40  # executed steps per turn
     max_invalid: int = 3  # consecutive invalid calls end the turn
+    max_requests: int = 25  # total model completion requests per turn
+    max_duration_s: float = 300.0  # wall-clock seconds across model requests in one turn
     before_request: Callable[[], None] | None = None  # recheck the app's current network policy
     pause_requested: bool = False
     budget: ExecutionBudget = field(init=False)
@@ -87,7 +89,9 @@ def _changes_note(session: Session) -> Message | None:
     if not changes:
         return None
     note = "\n".join([CHANGES_NOTE, *(f"- {c}" for c in changes)])
-    _record(session, {"role": "user", "content": note})
+    # Show edits locally, but never turn them into a provider instruction on strict retries.
+    if session.data.model_context_mode != "attachments_only":
+        _record(session, {"role": "user", "content": note})
     return session.add_message("system_note", [Part(type="text", text=note)])
 
 
@@ -105,10 +109,10 @@ def _as_it_is(step: Step) -> str:
 
 
 def _propose(session: Session, message_id: str, tool: str, raw: dict, actor: str,
-             reason: str | None) -> tuple[Step, dict | None]:
+             reason: str | None, allowed_refs: set[str] | None = None) -> tuple[Step, dict | None]:
     """Propose the call as a step of the reply's message. Returns the step and the message as JSON, now
     listing it (dumped here, under the caller's lock)."""
-    step = session.propose(tool, raw, actor, reason)
+    step = session.propose(tool, raw, actor, reason, allowed_refs=allowed_refs)
     message = next((m for m in session.data.messages if m.id == message_id), None)
     if message is None:
         return step, None
@@ -129,20 +133,20 @@ def _reject(session: Session, step_id: str, note: str) -> str:
 
 
 def _execute(session: Session, step_id: str, params: dict | None,
-             cancel: threading.Event, budget: ExecutionBudget) -> str:
-    """Run an approved step through shared admission and return what the model hears back."""
+             cancel: threading.Event, budget: ExecutionBudget) -> tuple[str, list[str]]:
+    """Run an approved step through shared admission and return what the model hears back plus new outputs."""
     step = _find(session, step_id)
     if step is None:
-        return "not run: the user deleted this step"
+        return "not run: the user deleted this step", []
     if step.status not in RUNNABLE:  # settled elsewhere while it waited: answer with what happened
-        return _as_it_is(step)
+        return _as_it_is(step), list(step.outputs)
     step = session.run_approved(step_id, params, cancel=cancel, budget=budget)
     if step.status == 'rejected':
-        return model_result(step)
+        return model_result(step), []
     text = model_result(step)  # structured coordinates and bounded untrusted source text for the model
     if params is not None:
         text = f"the user edited the parameters before it ran: {json.dumps(step.params)}\n{text}"
-    return text
+    return text, list(step.outputs)
 
 
 def _wind_up(session: Session, message_id: str | None, unanswered: dict[str, str | None], note: str) -> None:
@@ -192,6 +196,7 @@ class _Turn:
                  emit: Emit, blocking: Blocking):
         self.session, self.provider, self.gate, self.cfg = session, provider, gate, cfg
         self.emit, self.blocking = emit, blocking
+        self.allowed_refs: set[str] | None = None
         self.invalid = 0  # consecutive invalid calls
         self.message_id: str | None = None  # the assistant message of the reply being handled
         self.unanswered: dict[str, str | None] = {}  # its call ids without a result -> their step ids
@@ -234,6 +239,15 @@ class _Turn:
             await self.call(_record, self.session, {"role": "user", "content": "\n".join(lines)})
             await self.message("user", ([Part(type="text", text=text)] if text else [])
                                + [Part(type="image", artifact_id=m.id) for m in images])
+        if getattr(self.session.data, "model_context_mode", "project") == "attachments_only":
+            if retry:
+                from badshop.agent.context import turn_attachment_scope
+                explicit, outputs = await self.call(turn_attachment_scope, self.session)
+                self.allowed_refs = set(explicit) | outputs
+            else:
+                self.allowed_refs = {m.id for m in images}
+        else:
+            self.allowed_refs = None
         tools = tool_definitions()
         # Continuation envelopes are optional and tied to this exact adapter,
         # configured model and branch. They never authorize document operations.
@@ -241,9 +255,23 @@ class _Turn:
                             self.provider.actor, self.provider.model,
                             self.session.data.id, self.session.data.active_branch_id, 1])
         self.continuation_scope = hashlib.sha256(scope.encode()).hexdigest()
+        turn_started = time.monotonic()
+        turn_requests = 0
+        turn_duration_ms = 0.0
+        turn_input_tokens = 0
+        turn_output_tokens = 0
+        turn_has_input = False
+        turn_has_output = False
+        turn_missing_usage = 0
+        turn_request_bytes = 0
         while True:
             if self.cfg.pause_requested:
                 return "paused"
+            if turn_requests >= self.cfg.max_requests:
+                self.error = f"Turn paused after {self.cfg.max_requests} model requests; send a message to continue."
+                return "request_budget"
+            if (time.monotonic() - turn_started) >= self.cfg.max_duration_s:
+                return self._time_limit()
             messages = await self.call(build_messages, self.session,
                                        self.provider.context_policy.full_image_ids,
                                        self.provider.context_policy.continuation_metadata, self.continuation_scope)
@@ -252,11 +280,44 @@ class _Turn:
                 if self.cfg.before_request is not None:
                     self.cfg.before_request()
                 started = time.monotonic()
-                reply = await self.provider.complete(messages, tools, self.delta)
-                self.completion = {'requested_model': self.provider.model,
-                    'actual_model': reply.actual_model, 'input_tokens': reply.input_tokens,
-                    'output_tokens': reply.output_tokens, 'duration_ms': (time.monotonic() - started) * 1000,
-                    'request_bytes': len(json.dumps({'messages': messages, 'tools': tools}, ensure_ascii=True).encode('ascii'))}
+                remaining = self.cfg.max_duration_s - (started - turn_started)
+                if remaining <= 0:
+                    return self._time_limit()
+                deadline = asyncio.timeout(remaining)
+                try:
+                    async with deadline:
+                        reply = await self.provider.complete(messages, tools, self.delta)
+                except TimeoutError:
+                    if not deadline.expired():
+                        raise  # preserve an independent transport timeout
+                    return self._time_limit()
+                duration_ms = (time.monotonic() - started) * 1000
+                request_bytes = len(json.dumps({'messages': messages, 'tools': tools}, ensure_ascii=True).encode('ascii'))
+                turn_requests += 1
+                turn_duration_ms += duration_ms
+                turn_request_bytes += request_bytes
+                if reply.input_tokens is not None:
+                    turn_input_tokens += reply.input_tokens
+                    turn_has_input = True
+                if reply.output_tokens is not None:
+                    turn_output_tokens += reply.output_tokens
+                    turn_has_output = True
+                if reply.input_tokens is None or reply.output_tokens is None:
+                    turn_missing_usage += 1
+                self.completion = {
+                    'requested_model': self.provider.model,
+                    'actual_model': reply.actual_model,
+                    'input_tokens': reply.input_tokens,
+                    'output_tokens': reply.output_tokens,
+                    'duration_ms': duration_ms,
+                    'request_bytes': request_bytes,
+                    'turn_requests': turn_requests,
+                    'turn_duration_ms': turn_duration_ms,
+                    'turn_input_tokens': turn_input_tokens if turn_has_input else None,
+                    'turn_output_tokens': turn_output_tokens if turn_has_output else None,
+                    'turn_missing_usage': turn_missing_usage,
+                    'turn_request_bytes': turn_request_bytes,
+                }
                 from badshop.session.conversation import bounded_history
                 history = self.session.data.transcript
                 self.completion['omitted_turns'] = (sum(entry.get('role') == 'user' for entry in history)
@@ -269,6 +330,10 @@ class _Turn:
             reason = await self.handle(reply)
             if reason:
                 return reason
+
+    def _time_limit(self) -> str:
+        self.error = f"Turn paused after {self.cfg.max_duration_s:g}s; send a message to continue."
+        return "time_budget"
 
     async def handle(self, reply: Reply) -> str | None:
         entry: dict = {"role": "assistant", "content": reply.text}
@@ -304,7 +369,7 @@ class _Turn:
             spec = registry.get(call.name)
             args = _arguments(call)
             step, message = await self.call(_propose, self.session, self.message_id, call.name, args,
-                                            self.provider.actor, why)
+                                            self.provider.actor, why, self.allowed_refs)
         except EngineError as e:  # bad JSON, unknown tool, bad or user-only parameters, unknown artifact
             self.invalid += 1
             await self.answer(call.id, _error_text(e))
@@ -323,7 +388,9 @@ class _Turn:
             params = decision.params if decision.decision == "edit" else None
             step.lock_approved = True
         self.stopping = threading.Event()  # one per step: it goes with this call and no other
-        content = await self.call(_execute, self.session, step.id, params, self.stopping, self.cfg.budget)
+        content, outputs = await self.call(_execute, self.session, step.id, params, self.stopping, self.cfg.budget)
+        if self.allowed_refs is not None and outputs:
+            self.allowed_refs.update(outputs)
         self.stopping = None
         await self.answer(call.id, content, step.invocation_id)
 

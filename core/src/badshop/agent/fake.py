@@ -30,6 +30,8 @@ class _ScriptReply(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = ""
     tool_calls: list[_ScriptCall] = []
+    input_tokens: int | None = None
+    output_tokens: int | None = None
     error: str | None = None  # the provider fails with this message instead of replying
     wait_for_stream_release: bool = False
 
@@ -70,7 +72,8 @@ class ScriptedProvider(Provider):
             for c in entry.tool_calls:
                 n += 1
                 calls.append(ToolCallRequest(id=f"call_{n}", name=c.name, arguments=c.arguments))
-            replies.append(Reply(text=entry.text, tool_calls=calls))
+            replies.append(Reply(text=entry.text, tool_calls=calls,
+                                 input_tokens=entry.input_tokens, output_tokens=entry.output_tokens))
         return cls(replies, stream_releases=stream_releases)
 
     async def complete(self, messages: list[dict], tools: list[dict],

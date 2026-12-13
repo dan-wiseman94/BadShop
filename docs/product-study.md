@@ -19,9 +19,12 @@ the report). Store records with restricted access, not in this public repository
 
 ## Sessions and diary
 
-Week 1: watch each participant install, choose their own picture, finish a joke and
-save or copy it. Start the timer at installation completion. Do not explain controls
-unless they ask; record help separately. Ask what they would otherwise have used.
+Week 1: record installation and setup separately. Rotate the first task among a
+personal Quick idea, an AI-directed multi-image brief and a saved character. Ask
+for a real joke, one targeted revision, a copy or export and an editable save. Compare
+with the participant's usual method. Report outcomes by starting route, including
+assistance, abandonment, failed outputs and provider spend. Sharing with a real
+recipient is optional. Do not record private pictures or prompts by default.
 
 Weeks 2–3: offer optional access to cast, recipes, remix sharing and challenges. Avoid
 daily reminders that manufacture retention. Ask participants to keep this small diary
@@ -40,8 +43,11 @@ example; do not treat expressed enthusiasm as observed return.
 
 These are proposed decision gates, not industry benchmarks or measured outcomes:
 
-- Activation: at least 70% finish their own joke within five minutes of opening the
-  installed app, without facilitator help. Also report median time and install failures.
+- Activation: at least 70% create and copy or export a joke with their own picture
+  within five minutes of opening the installed app, without facilitator help. Report
+  the stretch target (80% within three minutes) and median time separately.
+- Revision, sharing and saving: at least 90% finish each without assistance. Any lost
+  work blocks release regardless of the completion rate.
 - Utility: at least 50% actually share a result outside the study during week 1.
 - Return: at least 40% of activated participants return voluntarily in week 2, and
   at least 30% in week 4. Report both activated and all-recruited denominators.

@@ -30,13 +30,15 @@ async function deadline<T>(operation: Promise<T>, milliseconds: number, message:
 }
 
 /** One owned process and authenticated socket. Failed startup takes the same cleanup path. */
-export async function startCore(folder: string, script = "") {
+export async function startCore(folder: string, script = "", hosted = false) {
   await mkdir(folder, { recursive: true });
   let logs = "";
-  const child = spawn(python, ["-m", "badshop.server", "serve"], {
+  const child = spawn(python, ["-m", "badshop.server", "serve", ...(hosted ? ["--hosted"] : [])], {
     cwd: root,
     env: {
       ...process.env,
+      BADSHOP_HOSTED: "0", BADSHOP_TOKEN: "", BADSHOP_HOST: "127.0.0.1", PORT: "0",
+      BADSHOP_NO_STDIN_EOF: "0", BADSHOP_ALLOWED_ORIGINS: "",
       PYTHONPATH: path.join(root, "core/src"),
       BADSHOP_CONFIG_DIR: path.join(folder, "config"),
       BADSHOP_FAKE_PROVIDER: script,

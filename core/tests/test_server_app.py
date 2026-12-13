@@ -37,7 +37,7 @@ METHODS = sorted([
     'operations.get', 'storage.inspect',
     "history.undo", "history.redo", "projects.recent", "projects.forget",
     'retro.list', 'creative.set', 'recipes.capture', 'recipes.save', 'recipes.remove', 'recipes.run', 'recipes.stop',
-    'tools.preview', 'remix.inspect', 'remix.export',
+    'tools.preview', 'remix.inspect', 'remix.export', 'remix.download',
     'credits.get', 'credits.export', 'sources.key', 'cache.status', 'cache.clear', 'artifacts.frame',
     "sources.status", "materials.discover", "materials.acquire", "updates.begin", "updates.end",
     "novelty.recent", "novelty.clear", "layouts.list", "packs.list", "packs.install", "packs.export", "packs.import",
@@ -48,8 +48,8 @@ METHODS = sorted([
     "providers.list", "providers.save", "providers.add", "providers.select", "providers.delete", "providers.test",
     "chat.retry", "chat.pause", "chat.undo", "chat.finish_checkpoint", "steps.preview", "steps.controls",
     "providers.detect", "providers.on_device", "diagnostics.get",
-    "session.new", "session.get", "session.open", "session.restore", "session.save", "session.save_as",
-    "session.export_recipe", "session.set_approval_mode", "chat.send", "chat.stop", "tools.list",
+    "session.new", "session.get", "session.open", "session.upload", "session.download", "session.restore", "session.save", "session.save_as",
+    "session.export_recipe", "session.set_approval_mode", "session.set_context_mode", "chat.send", "chat.stop", "tools.list",
     "tools.run", "previews.plan", "steps.edit", "steps.replay_from", "steps.delete", "approval.respond", "approval.preview", "artifacts.get",
     "artifacts.import", "export", "settings.get", "settings.set", "assets.status", "assets.download", "assets.cancel",
 ])
@@ -1528,7 +1528,7 @@ def test_assets_status_and_download_progress(env, monkeypatch):
     async def body(app):
         c = Client(app)
         status = await c.call("assets.status")
-        assert status and all(set(a) == {"name", "label", "approx_mb", "present"} for a in status)
+        assert status and all(set(a) == {"name", "label", "approx_mb", "present", "verified"} for a in status)
         name = status[0]["name"]
         assert await c.call("assets.download", name=name) == {"path": str(env / "data" / name)}
         await c.event("asset.progress", lambda p: p["done"] == 10)

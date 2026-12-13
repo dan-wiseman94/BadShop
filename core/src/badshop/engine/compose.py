@@ -28,6 +28,15 @@ class PasteParams(Params):
     repeat: int | None = Field(None, ge=1, le=1000, description="scatter this many random copies (0.5-1.5x width) instead")
     region: Box | None = Field(None, description="with repeat, only scatter inside this box")
     seed: Seed = Field(1, description="with repeat, change for a different scatter")
+    hard_alpha: bool = Field(True, description="threshold alpha at 128 so pasted edges stay hard with no blending")
+
+
+def _composite_piece(base: Image.Image, pc: Image.Image, xy: tuple[int, int], hard_alpha: bool) -> None:
+    if hard_alpha:
+        mask = pc.getchannel("A").point(lambda a: 255 if a >= 128 else 0)
+        base.paste(pc.convert("RGB"), xy, mask)
+    else:
+        base.paste(pc, xy, pc)
 
 
 def paste(p: PasteParams, base_im: Image.Image, piece_im: Image.Image) -> EngineResult:
@@ -59,7 +68,7 @@ def paste(p: PasteParams, base_im: Image.Image, piece_im: Image.Image) -> Engine
                 pc = ImageOps.mirror(pc)
             pc = pc.rotate(rng.uniform(-15, 15), resample=Image.NEAREST, expand=True)
             cx, cy = rng.randint(x1, x2), rng.randint(y1, y2)
-            base.paste(pc, (cx - pc.width // 2, cy - pc.height // 2), pc)
+            _composite_piece(base, pc, (cx - pc.width // 2, cy - pc.height // 2), p.hard_alpha)
         placed = f"{p.repeat} copies scattered over ({x1}, {y1})-({x2}, {y2}), seed {p.seed}"
     else:
         if p.fit_box:
@@ -79,7 +88,7 @@ def paste(p: PasteParams, base_im: Image.Image, piece_im: Image.Image) -> Engine
                 x, y = x - pc.width // 2, y - pc.height // 2
             elif p.anchor == "bottom":
                 x, y = x - pc.width // 2, y - pc.height
-        base.paste(pc, (x, y), pc)  # hard alpha: no blending, no shadow, no color match
+        _composite_piece(base, pc, (x, y), p.hard_alpha)  # hard alpha: no blending, no shadow, no color match
         placed = f"piece placed with top-left at ({x}, {y}), {pc.width}x{pc.height} after scaling"
 
     return EngineResult(outputs=[Output("result", base.convert("RGB"), "result.png")],

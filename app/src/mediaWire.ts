@@ -2,6 +2,7 @@ import { object, parseFrame } from './protocol';
 import type { Artifact } from './types';
 
 export type BinaryArtifact = { meta: Artifact; mime: string; blob: Blob; byteLength: number };
+export type BinaryArchive = { filename: string; mime: string; blob: Blob; byteLength: number };
 
 export function binaryFrame(buffer: ArrayBuffer) {
   if (buffer.byteLength < 8 || buffer.byteLength > 65 * 2 ** 20) throw new Error('Invalid media frame size');

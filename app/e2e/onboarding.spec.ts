@@ -64,10 +64,15 @@ test("quick start stays in Quick ideas after reload", async ({ page, emptyCore }
   await page.setViewportSize({ width: 1100, height: 770 });
   const connect = welcome.getByText("Connect AI", { exact: true });
   await expect(connect).toBeInViewport();
-  const connectBounds = await connect.boundingBox();
-  const quickBounds = await welcome.getByRole("button", { name: "Start with a quick idea" }).boundingBox();
-  expect(connectBounds!.y + connectBounds!.height).toBeLessThan(quickBounds!.y);
-  expect(connectBounds!.width).toBeGreaterThan(quickBounds!.width);
+  const picture = welcome.getByRole("button", { name: "Start with my picture" });
+  await expect(picture).toBeInViewport();
+  await expect(picture).toBeFocused();
+  await connect.focus();
+  await page.keyboard.press("Enter");
+  await expect(welcome.locator(".welcome-ai")).toHaveAttribute("open", "");
+  await page.keyboard.press("Enter");
+  await expect(welcome.locator(".welcome-ai")).not.toHaveAttribute("open");
+  await expect(welcome.getByRole("button", { name: "Start with a quick idea" })).toBeInViewport();
   await page.screenshot({ path: info.outputPath("welcome-desktop.png") });
   await page.setViewportSize({ width: 900, height: 600 });
   await expect(welcome).toBeVisible();
@@ -227,9 +232,10 @@ test("every optional editing asset can be downloaded from onboarding", async ({ 
       const respond = (result: unknown) => client.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
       if (request.method === "assets.status") return respond(assets);
       if (request.method === "assets.download") {
-        // Download UI contract only; the transfer is simulated to avoid model/font downloads.
+        // Simulate a successful transfer and checksum check without downloading models or fonts.
         const asset = assets.find(asset => asset.name === request.params.name)!;
         asset.present = true;
+        asset.verified = true;
         return respond({ path: `/isolated-test/${asset.name}` });
       }
       server.send(frame);
@@ -243,7 +249,7 @@ test("every optional editing asset can be downloaded from onboarding", async ({ 
   await expect(rows).toHaveCount(4);
   for (const row of await rows.all()) {
     await row.getByRole("button", { name: "Download", exact: true }).click();
-    await expect(row.getByText("Downloaded", { exact: true })).toBeVisible();
+    await expect(row.getByText("Downloaded · Verified", { exact: true })).toBeVisible();
     await expect(row.getByRole("button")).toHaveCount(0);
   }
   await welcome.getByRole("button", { name: "Start making badshops" }).click();

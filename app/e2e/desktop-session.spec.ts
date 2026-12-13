@@ -146,6 +146,7 @@ test("reopening an earlier save of the same session clears discarded image selec
 }) => {
   await connect(page, core);
   const initial = (await core.call("session.get")) as Session;
+  const draftImages = page.getByLabel("Draft attachments", { exact: true }).locator("img");
   const project = path.join(core.folder, "same-session.badshop");
   page.once("dialog", (picker) => picker.accept(project));
   await page.getByRole("button", { name: "Save project", exact: true }).click();
@@ -157,7 +158,11 @@ test("reopening an earlier save of the same session clears discarded image selec
   await page
     .getByLabel("Import image files", { exact: true })
     .setInputFiles(path.join(root, "core/tests/fixtures/trump.png"));
-  await expect(page.locator(".attachments img")).toHaveCount(1);
+  await expect(draftImages).toHaveCount(1);
+  await expect(draftImages).toHaveAttribute("alt", /trump_work/);
+  await expect(page.getByLabel("Images visible to AI").locator("img")).toHaveAttribute(
+    "alt", /From active project: lincoln_work/,
+  );
   await expect(page.locator(".canvas-image")).toHaveAttribute("alt", /trump/);
   await page
     .getByLabel("Message your agent")
@@ -165,7 +170,7 @@ test("reopening an earlier save of the same session clears discarded image selec
   await page.locator(".session-name").click();
   page.once("dialog", (picker) => picker.dismiss());
   await page.getByRole("button", { name: /^Open session/ }).click();
-  await expect(page.locator(".attachments img")).toHaveCount(1);
+  await expect(draftImages).toHaveCount(1);
   await expect(page.getByLabel("Message your agent")).toHaveValue(
     "Keep this draft until I discard.",
   );
@@ -176,7 +181,7 @@ test("reopening an earlier save of the same session clears discarded image selec
     .getByRole("dialog", { name: /Save changes to/ })
     .getByRole("button", { name: "Cancel", exact: true })
     .click();
-  await expect(page.locator(".attachments img")).toHaveCount(1);
+  await expect(draftImages).toHaveCount(1);
   await expect(page.locator(".canvas-image")).toHaveAttribute("alt", /trump/);
   await page.locator(".session-name").click();
   page.once("dialog", (picker) => picker.accept(project));
@@ -190,7 +195,8 @@ test("reopening an earlier save of the same session clears discarded image selec
       Object.keys(((await core.call("session.get")) as Session).artifacts),
     )
     .toEqual(Object.keys(initial.artifacts));
-  await expect(page.locator(".attachments img")).toHaveCount(0);
+  await expect(page.getByLabel("Draft attachments", { exact: true })).toHaveCount(1);
+  await expect(draftImages).toHaveCount(0);
   await expect(page.getByLabel("Message your agent")).toHaveValue("");
   await expect(page.locator(".canvas-image")).toHaveAttribute("alt", /lincoln/);
 });

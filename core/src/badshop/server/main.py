@@ -152,7 +152,8 @@ def _stop_at_stdin_eof(stop: asyncio.Event) -> None:
     threading.Thread(target=wait_for_eof, name="badshop-stdin", daemon=True).start()
 
 
-async def _serve(host: str, port: int, token: str, allowed_origins: list[str], no_stdin_eof: bool) -> int:
+async def _serve(host: str, port: int, token: str, allowed_origins: list[str], no_stdin_eof: bool,
+                 *, hosted: bool = False) -> int:
     from badshop.session import scratch
     await asyncio.to_thread(scratch.collect)
     # Bind before the app exists: CoreApp sets the last run's autosave aside for its restore offer as soon
@@ -164,7 +165,7 @@ async def _serve(host: str, port: int, token: str, allowed_origins: list[str], n
         print(f"badshop-core: can't listen on {host}:{port} ({e.strerror or e})", file=sys.stderr)
         return 1
     try:
-        app = CoreApp(load_settings())
+        app = CoreApp(load_settings(), hosted=hosted)
         server = await serve(app, token, sock=listener, allowed_origins=allowed_origins)
         connect_host = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host
         if ":" in connect_host:
@@ -222,7 +223,8 @@ def main(argv: list[str] | None = None) -> int:
         # Acquire before CoreApp claims recovery or loads mutable settings. Hold until
         # its final autosave and worker cleanup finish, including startup failures.
         with runtime_lease():
-            return asyncio.run(_serve(a.host, a.port, a.token or secrets.token_urlsafe(32), origins, a.no_stdin_eof))
+            return asyncio.run(_serve(a.host, a.port, a.token or secrets.token_urlsafe(32), origins, a.no_stdin_eof,
+                                      hosted=bool(a.hosted)))
     except EngineError as e:
         print(f"badshop-core: {e.message}\nhint: {e.hint}", file=sys.stderr)
         return 1

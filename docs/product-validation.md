@@ -97,7 +97,7 @@ Proposed product gates to agree before looking at results:
 
 | Gate | Initial target | Why it matters |
 | --- | --- | --- |
-| First useful result | ≥80% of target hobbyists complete without coaching within 3 minutes after launch | Immediate payoff |
+| First useful result | ≥70% create and copy or export a personal-image joke without coaching within 5 minutes of opening the installed app; stretch: ≥80% within 3 minutes | Same activation measure as the [four-week study](product-study.md) |
 | Revision/share/save | ≥90% finish each task without assistance or lost work | Professional dependability |
 | Creative output | ≥80% of intended-default cases judged shareable with at most one correction | Useful AI/manual promise |
 | Revisions | No unrelated source/placement changes in caption-only cases | Trust in controllable editing |

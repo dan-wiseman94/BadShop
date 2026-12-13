@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -186,11 +187,17 @@ class CoreApp:
     """Create it inside the running event loop (it binds to that loop), and `await close()` when done."""
 
     def __init__(self, settings: Settings | None = None,
-                 executor_factory: Callable[..., Executor] = WorkerExecutor):
+                 executor_factory: Callable[..., Executor] = WorkerExecutor,
+                 *, hosted: bool | None = None):
         self._loop = asyncio.get_running_loop()
         self.core_instance_id = uuid.uuid4().hex
+        self._hosted = (bool(hosted) if hosted is not None
+                        else os.getenv("BADSHOP_HOSTED", "").strip().lower() in {"1", "true", "yes"})
         self._event_seq = 0
         self._event_lock = threading.Lock()
+        self._view_lock = threading.Lock()
+        self._recovery_eligible = False
+        self._restored_operations: list[dict] = []
         self.settings = settings if settings is not None else load_settings()
         # The last run's autosave, moved aside before this run can autosave over it: the restore offer
         # (spec 9, 10) that session.get reports and session.restore takes.
@@ -243,6 +250,7 @@ class CoreApp:
         self.path: Path | None = None  # the project file the session was opened from or saved to
         self.session = self._new_session("Untitled")
         self._dirty = False  # nothing autosaves until the session changes: an untouched core leaves none
+        self._recovery_eligible = False
         self._prev_progress = assets.PROGRESS
         assets.PROGRESS = self._on_progress
         self._downloads: dict[str, _Download] = {}
@@ -260,6 +268,7 @@ class CoreApp:
         from badshop.server.retro_api import register as register_retro
         register_retro(self)
         self._stop_materials = materials_api.register(self)
+        self._committed_view = self._capture_committed_view()
 
     # --- plumbing -------------------------------------------------------------------------------
 
@@ -324,6 +333,7 @@ class CoreApp:
     def _changed(self) -> None:  # Session.on_change: called from whichever thread changed it
         self._document_revision += 1
         self._dirty = True
+        self._recovery_eligible = True
 
     def _resolve_ref(self, ref: str) -> str:  # the gates' check of an edit's image ids (thread-safe, no disk)
         return self.session.artifacts.resolve(ref)
@@ -344,16 +354,21 @@ class CoreApp:
 
     def _autosave(self, *, strict=False) -> None:
         """Commit under the document lock; mutations cannot acknowledge failed durability."""
-        if not self._dirty:
+        if not self._dirty and not self._restored_operations:
             return
         try:
-            project.autosave(self.session)
+            if self._restored_operations:
+                project.autosave(self.session, extra_operations=tuple(self._restored_operations))
+            else:
+                project.autosave(self.session)
         except (EngineError, OSError) as e:
             self._log("warning", f"autosave failed: {getattr(e, 'message', e)}")
             if strict:
                 raise
         else:
             self._dirty = False  # a failed recovery write must be retried, including on close
+            self._restored_operations.clear()
+            self._refresh_committed_view()
         if hasattr(self, "novelty") and self.settings.remember_history and self.session.data.creative.remember_history:
             try:
                 self.novelty.remember(self.session)
@@ -424,18 +439,15 @@ class CoreApp:
             if owner:
                 self._check_request_context(owner)
             if reason := self.session.read_only_reason():
-                if method not in ('session.new', 'session.open', 'session.restore', 'session.save', 'session.save_as',
+                if method not in ('session.new', 'session.open', 'session.upload', 'session.download',
+                                  'session.restore', 'session.save', 'session.save_as',
                                   'export', 'chat.stop', 'chat.pause', 'recipes.stop'):
                     raise EngineError(reason)
-            if method in ('session.new', 'session.open', 'session.restore'):
+            if method in ('session.new', 'session.open', 'session.upload', 'session.restore'):
                 self._guard_replacement(params.get('expected_revision'), params.get('discard_unsaved', False))
             return recovery.record_intent(project.autosave_path(), receipt)
-        # Only the first intent needs an initial document head. Subsequent intents
-        # use their own short transaction, so Stop never queues behind the worker.
-        if not project.autosave_path().exists():
-            async with self._lock:
-                if not project.autosave_path().exists():
-                    await _to_the_end(asyncio.to_thread(recovery.save, self.session, project.autosave_path()))
+        # Intent durability does not write a recovery head: a failed first command on a
+        # fresh launch must never displace `previous.sqlite` on the next restart.
         async with (nullcontext() if method in ('chat.stop', 'chat.pause', 'recipes.stop') else self._lock):
             pending = asyncio.ensure_future(asyncio.to_thread(begin))
             await _to_the_end(pending)
@@ -459,8 +471,14 @@ class CoreApp:
             receipt['result'] = result if len(encoded) <= 2**20 else None
             async with self._lock:
                 def finish():
-                    recovery.save(self.session, project.autosave_path(), operation=receipt)
-                    self._dirty = False
+                    if self._recovery_eligible or recovery.has_committed_document(project.autosave_path()):
+                        recovery.save(self.session, project.autosave_path(), operation=receipt,
+                                      extra_operations=tuple(self._restored_operations))
+                        self._restored_operations.clear()
+                        self._dirty = False
+                        self._refresh_committed_view()
+                    else:
+                        recovery.complete_operation(project.autosave_path(), receipt)
                 await _to_the_end(asyncio.to_thread(finish))
             return result
 
@@ -513,6 +531,8 @@ class CoreApp:
                     if owner:
                         owner.context = DocumentContext.model_validate(self._document_context())
                     self._autosave(strict=True)
+                    if not self._dirty:
+                        self._refresh_committed_view()
                     _COMMIT_EVENTS.reset(token)
                     token = None
                     for method, params in events:
@@ -694,10 +714,10 @@ class CoreApp:
             download.next_progress_at = now + DOWNLOAD_PROGRESS_INTERVAL_S
         self._emit("asset.progress", {"name": name, "done": done, "total": total})
 
-    def _snapshot(self) -> dict:
-        """The session as saved (SessionData by alias) plus what the app knows about it."""
+    def _capture_committed_view(self) -> dict:
+        """Capture the durable document projection; never called before a commit completes."""
         visible = self.session.visible_artifact_ids()
-        from badshop.session.session import BYPASS_TOOLS
+        from badshop.agent.context import preview_context_image_ids
         from badshop.session.conversation import CompletionInfo
         usage = next((entry['completion'] for entry in reversed(self.session.data.transcript)
                       if entry.get('completion')), None)
@@ -705,23 +725,43 @@ class CoreApp:
                 "context": self._document_context(),
                 "read_only_reason": self.session.read_only_reason(),
                 "provider_usage": CompletionInfo.model_validate(usage).model_dump(mode='json') if usage else None,
+                "manual_history": {
+                    "undo": self.session.data.manual_undo[-1].name if self.session.data.manual_undo else None,
+                    "redo": self.session.data.manual_redo[-1].name if self.session.data.manual_redo else None},
+                "artifacts": {aid: meta.model_dump(mode="json") for aid, meta in self.session.artifacts.meta.items()
+                              if aid in visible},
+                "retained_hidden_artifacts": len(self.session.referenced_ids() - visible),
+                "context_preview_ids": preview_context_image_ids(self.session),
+                "path": str(self.path) if self.path else None,
+                "document_revision": self._document_revision,
+                "unsaved_changes": self._document_revision != self._saved_revision}
+
+    def _refresh_committed_view(self) -> None:
+        view = self._capture_committed_view()
+        with self._view_lock:
+            self._committed_view = view
+
+    def _current_event_seq(self) -> int:
+        with self._event_lock:
+            return self._event_seq
+
+    def _overlay_transient(self, base: dict) -> dict:
+        from badshop.session.session import BYPASS_TOOLS
+        return {**base,
+                "context": {**base["context"], "event_seq": self._current_event_seq()},
                 "run_id": self._run.id if self._run else None,
                 "last_turn_outcome": self._run.outcome if self._run else None,
                 "scripted_provider": bool(self.settings.fake_provider_script or os.environ.get("BADSHOP_FAKE_PROVIDER")),
                 "stream_text": self._run.stream_text if self._run and self._run.outcome is None else '',
-                "manual_history": {
-                    "undo": self.session.data.manual_undo[-1].name if self.session.data.manual_undo else None,
-                    "redo": self.session.data.manual_redo[-1].name if self.session.data.manual_redo else None},
                 "bypass_tools": sorted(BYPASS_TOOLS),
-                "artifacts": {aid: meta.model_dump(mode="json") for aid, meta in self.session.artifacts.meta.items()
-                              if aid in visible},
-                "path": str(self.path) if self.path else None,
-                "document_revision": self._document_revision,
-                "unsaved_changes": self._document_revision != self._saved_revision,
                 "turn_running": self._turn is not None or self._starting,
                 "batch_running": getattr(self, '_recipe_cancel', None) is not None,
                 "pending_approvals": self.gate.pending() + self._cli_gate.pending(),
                 "restorable": str(self._restorable) if self._restorable else None}
+
+    def _snapshot(self) -> dict:
+        """The session as saved (SessionData by alias) plus what the app knows about it."""
+        return self._overlay_transient(self._capture_committed_view())
 
     def _check_idle(self) -> None:
         if self._network_transition:
@@ -1022,6 +1062,8 @@ class CoreApp:
             ("session.new", self._session_new, "user"),
             ("session.get", self._session_get, "user"),
             ("session.open", self._session_open, "user"),
+            ("session.upload", self._session_upload, "user"),
+            ("session.download", self._session_download, "user"),
             ("session.restore", self._session_restore, "user"),
             ("projects.recent", self._projects_recent, "user"),
             ("projects.forget", self._projects_forget, "user"),
@@ -1029,6 +1071,7 @@ class CoreApp:
             ("session.save_as", self._session_save_as, "user"),
             ("session.export_recipe", self._session_export_recipe, "user"),
             ("session.set_approval_mode", self._session_set_approval_mode, "user"),
+            ("session.set_context_mode", self._session_set_context_mode, "user"),
             ("chat.send", self._chat_send, "user"),
             ("chat.stop", self._chat_stop, "user"),
             ("chat.pause", self._chat_pause, "user"),
@@ -1135,7 +1178,9 @@ class CoreApp:
         return await self._switch(replace, "the user started a new session", expected_revision, discard_unsaved)
 
     async def _session_get(self, actor: str) -> dict:
-        return self._snapshot()
+        with self._view_lock:
+            committed = dict(self._committed_view)
+        return self._overlay_transient(committed)
 
     def _remember_project(self) -> None:
         if self.path is None or not self.settings.remember_history:
@@ -1194,12 +1239,16 @@ class CoreApp:
         """Open the last run's autosave (the offer the snapshot's `restorable` names) as an unsaved
         session. Taking the offer uses it up; a failed restore changes nothing."""
         def load() -> None:
+            from badshop.session import recovery
             self._check_idle()
             if self._restorable is None:
                 raise EngineError("there is no autosaved session to restore",
                                   hint="the last run left no autosaved session, or it was restored already")
             session = self._open_project(self._restorable)
+            inherited = (recovery.operations_for_document(self._restorable, session.data.id)
+                         if self._restorable.suffix == ".sqlite" else [])
             self.session, self.path, self._restorable = self._own(session), None, None
+            self._restored_operations.extend(inherited)
             self._changed()  # recovery is unsaved; from now on this run's autosave holds it
 
         return await self._switch(load, "the user restored the autosaved session", expected_revision, discard_unsaved)
@@ -1216,22 +1265,98 @@ class CoreApp:
 
         return {"path": str(await self._blocking(save))}
 
-    async def _session_save_as(self, actor: str, path: str,
-                               expected_revision: DocumentRevision | None = None) -> dict:
-        p = _user_path(path)
+    def _project_stem(self) -> str:
+        return re.sub(r"[^A-Za-z0-9._-]+", "-", self.session.data.name).strip("-._")[:120] or "Untitled"
+
+    async def _session_save_as(self, actor: str, path: str | None = None,
+                               expected_revision: DocumentRevision | None = None,
+                               clean_copy: bool = False) -> dict:
+        if path is None and not self._hosted:
+            raise RpcError(INVALID_PARAMS, "choose a path to save the project")
 
         def save() -> Path:
             self._check_revision(expected_revision, "saved")
+            if path is None:
+                self._check_idle()
+                p = files.final_path(self._output_dir(), "badshop-" + self._project_stem(), project.EXT)
+            else:
+                p = _user_path(path)
             if _in_autosave_folder(p):  # the next launch would move the "project" out of the user's way
                 folder = project.autosave_path().parent
                 raise EngineError(f"can't save a project in {folder}: it is badshop's autosave folder",
                                   hint="pick another folder for the project")
-            self.path = project.save(self.session, p)
+            if path is None:
+                # Reserve an unused server filename. Never overwrite another operator's copy.
+                with p.open("xb"):
+                    pass
+            try:
+                if clean_copy:
+                    return project.save(self.session, p, clean_copy=True)
+                self.path = project.save(self.session, p)
+            except BaseException:
+                if path is None and p.exists() and not p.stat().st_size:
+                    p.unlink(missing_ok=True)
+                raise
             self._saved_revision = self._document_revision
             self._remember_project()
             return self.path
 
         return {"path": str(await self._blocking(save))}
+
+    async def _session_download(self, actor: str, clean_copy: bool = False,
+                                expected_revision: DocumentRevision | None = None) -> dict:
+        from badshop.server.media_wire import BINARY_ARTIFACTS
+        from badshop.session import scratch
+        binary = BINARY_ARTIFACTS.get()
+
+        def build() -> dict:
+            self._check_idle()
+            self._check_revision(expected_revision, "downloaded")
+            temp = scratch.temporary("media")
+            try:
+                safe = self._project_stem()
+                suffix = "-clean" if clean_copy else ""
+                filename = f"{safe}{suffix}.badshop"
+                written = project.save(self.session, Path(temp.name) / "download.badshop", clean_copy=clean_copy)
+                size = written.stat().st_size
+                if size > MAX_PASTE_BYTES:
+                    raise EngineError("the project exceeds the browser transfer budget",
+                                      hint=f"browser project transfers support up to {MAX_PASTE_BYTES // 2**20} MiB; save a clean copy, export finished images, or use the desktop app")
+                raw = written.read_bytes()
+                # A read-only transfer can't know if a browser saved or cancelled the file.
+                # Only a durable project save can advance the shared save baseline.
+                return {
+                    "filename": filename,
+                    "mime": "application/x-badshop",
+                    "data": raw if binary else base64.b64encode(raw).decode("ascii"),
+                }
+            finally:
+                temp.cleanup()
+
+        return await self._blocking(build)
+
+    async def _session_upload(self, actor: str, data: str, name: SessionName = "Uploaded.badshop",
+                              expected_revision: DocumentRevision | None = None,
+                              discard_unsaved: DiscardUnsaved = False) -> dict:
+        from badshop.session import scratch
+        if _pasted_size(data) > MAX_PASTE_BYTES:
+            raise _too_big(name, MAX_PASTE_BYTES, "Use the desktop app for larger project archives.")
+        raw = await asyncio.to_thread(_decode_paste, data)
+        temp = await asyncio.to_thread(scratch.temporary, "media")
+        try:
+            staged = Path(temp.name) / "Uploaded.badshop"
+            await asyncio.to_thread(staged.write_bytes, raw)
+
+            def load() -> None:
+                self._check_idle()
+                session = self._open_project(staged)
+                self.session, self.path = self._own(session), None
+                self._changed()
+                self._saved_revision = self._document_revision
+
+            return await self._switch(load, "the user uploaded another session", expected_revision, discard_unsaved)
+        finally:
+            await asyncio.to_thread(temp.cleanup)
 
     async def _session_export_recipe(self, actor: str, path: str) -> dict:
         p = _user_path(path)
@@ -1246,6 +1371,18 @@ class CoreApp:
         await self._blocking(apply)
         if self._turn_cfg is not None:  # the running turn follows the switch from its next tool call
             self._turn_cfg.approval_mode = mode
+        return self._snapshot()
+
+    async def _session_set_context_mode(self, actor: str,
+                                        mode: Literal["project", "attachments_only"]) -> dict:
+        def apply() -> None:
+            self._check_idle()
+            if self.session.data.model_context_mode != mode:
+                self._retry_session = None  # never resume a wider, already prepared request
+            self.session.data.model_context_mode = mode
+            self._changed()
+
+        await self._blocking(apply)
         return self._snapshot()
 
     # --- reusable assets and independent creative directions -----------------------------------
@@ -1383,8 +1520,12 @@ class CoreApp:
         self._starting = True
         self._start_generation += 1
         generation = self._start_generation
-        future = asyncio.ensure_future(asyncio.to_thread(self._get_provider))
         try:
+            # A managed CLI owns its resume thread and may keep a process alive.
+            # The prompt alone cannot remove earlier context from that thread.
+            if self.session.data.model_context_mode == "attachments_only":
+                await self._retire_clis()
+            future = asyncio.ensure_future(asyncio.to_thread(self._get_provider))
             try:
                 provider = await asyncio.shield(future)
             except asyncio.CancelledError:
@@ -1497,8 +1638,12 @@ class CoreApp:
             got["session"] = self.session  # read under the lock: the session the step really went into
             got["budget"] = self._turn_cfg.budget if actor == self._cli_turn_actor and self._turn_cfg else None
             owner = rpc.REQUEST_OWNERSHIP.get()
+            grant = self._grants.get(owner.authorization_id) if owner and owner.authorization_id else None
+            allowed_refs = ((grant.allowed_input_ids | grant.output_ids)
+                            if (grant is not None and grant.allowed_input_ids is not None) else None)
             got["step"] = self.session.propose(tool, raw, actor,
-                                              visible_only=bool(owner and owner.authorization_id))
+                                              visible_only=bool(owner and owner.authorization_id),
+                                              allowed_refs=allowed_refs)
             if actor == self._cli_turn_actor and self._run and self._run.assistant_message_id:
                 message = next((m for m in self.session.data.messages if m.id == self._run.assistant_message_id), None)
                 if message:
@@ -1989,7 +2134,8 @@ class CoreApp:
     # --- methods: settings and assets -----------------------------------------------------------
 
     async def _settings_get(self, actor: str) -> dict:
-        return {**self.settings.model_dump(mode="json"), "effective_output_dir": str(self._output_dir())}
+        return {**self.settings.model_dump(mode="json"), "effective_output_dir": str(self._output_dir()),
+                "hosted_mode": self._hosted}
 
     async def _updates_begin(self, actor: str) -> dict:
         # The native updater owns HTTP, but core owns privacy policy. A lease is

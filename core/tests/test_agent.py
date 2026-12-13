@@ -338,6 +338,32 @@ def test_failed_steps_are_results_not_invalid_calls(tmp_path):
     assert content.startswith("error: nothing to draw") and "give circle, arrow, line or rect" in content
 
 
+def test_request_limit_preserves_completed_edit(tmp_path):
+    session, img, ev = new_session(tmp_path)
+    provider = ScriptedProvider([Reply(tool_calls=[call("first", "filter", {"image": img.id, "names": ["invert"]})]),
+                                 Reply(text="not requested")])
+    reason, _ = turn(session, provider, ev, max_requests=1)
+    assert reason == "request_budget" and len(provider.received) == 1
+    assert session.data.steps[-1].status == "done" and session.last_output()
+
+
+def test_time_limit_cancels_a_stalled_completion(tmp_path):
+    session, _, ev = new_session(tmp_path)
+    cancelled = []
+
+    class Slow(ScriptedProvider):
+        async def complete(self, messages, tools, on_delta):
+            try:
+                await asyncio.sleep(2)
+                return Reply(text="late")
+            finally:
+                cancelled.append(True)
+
+    reason, _ = turn(session, Slow([]), ev, max_duration_s=0.5)
+    assert reason == "time_budget" and cancelled and not session.data.steps
+    assert ev.of("turn.finished")[-1]["reason"] == "time_budget"
+
+
 def test_step_budget(tmp_path):
     session, img, ev = new_session(tmp_path)
     info = {"image": img.id}

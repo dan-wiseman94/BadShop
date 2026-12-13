@@ -1,21 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { action, imageUrl, useArtifact, useCoreQuery } from "../data";
+import { action, imageUrl, useArtifact, useCoreQuery, useSession } from "../data";
 import type { Params } from "../types";
 import { rpc, RpcError } from "../rpc";
-import { copyImage, pickFolder, reveal } from "../native";
+import { copyImage, downloadBlob, native, pickFolder, reveal } from "../native";
 import { useUI } from "../store";
 import { useOperation } from "../useOperation";
 import { InputField, SelectField } from "./Fields";
 import { RemixShare } from "./RemixShare";
 import "../share.css";
 
-export function CopyImage({ id, frame = 0, animated = false, disabled = false }: {
+export function CopyImage({ id, frame = 0, animated = false, disabled = false, resolveTarget }: {
+  resolveTarget?: () => Promise<{ id: string; frame: number } | null>;
   id: string; frame?: number; animated?: boolean; disabled?: boolean;
 }) {
   const { busy, error, perform } = useOperation();
   return <><button disabled={busy || disabled} onClick={() => void perform(async () => {
-    await copyImage(rpc.request("artifacts.frame", { id, frame }).then(result => result.data));
+    const target = resolveTarget ? await resolveTarget() : { id, frame };
+    if (!target) return;
+    await copyImage(rpc.request("artifacts.frame", target).then(result => result.data));
     useUI.getState().set({ notice: animated ? `Copied frame ${frame + 1} as a still PNG. Export the file to keep animation.` : "Image copied. Paste it into your chat." });
   })}>{busy ? "Copying…" : animated ? "Copy still frame" : "Copy image"}</button>
     {error && <span role="alert" className="error-text">{error} You can export the file instead.</span>}</>;
@@ -33,9 +36,10 @@ export function ShareImage({ id, label, frame = 0 }: { id: string; label?: strin
   const [preparedTarget, setPreparedTarget] = useState<string>();
   const targetId = preparedTarget ?? id;
   const targetFrame = preparedTarget ? 0 : frame;
-  const { data } = useArtifact(targetId);
+  const { data: session } = useSession();
+  const { data, error: loadError, refetch } = useArtifact(targetId);
   const { data: original } = useArtifact(id);
-  const { data: thumbnail } = useArtifact(targetId, true, true, targetFrame);
+  const { data: preview } = useArtifact(targetId, false, true, targetFrame);
   const ready = useUI(state => state.status === "ready");
   const { data: credits, error: creditError } = useQuery({ queryKey: ["credits.get", targetId], queryFn: () => rpc.request("credits.get", { artifact_id: targetId }), enabled: ready });
   const [includeCredits, setIncludeCredits] = useState(true);
@@ -51,6 +55,7 @@ export function ShareImage({ id, label, frame = 0 }: { id: string; label?: strin
   const [shrinkToFit, setShrinkToFit] = useState(false);
   const [presetName, setPresetName] = useState("");
   const { data: settings } = useCoreQuery("settings.get");
+  const hosted = Boolean(settings?.hosted_mode);
   const [selectedPresets, setSelectedPresets] = useState<string[]>([]);
   const [prepared, setPrepared] = useState<{ name: string; id: string }[]>([]);
   const [preparing, setPreparing] = useState(false);
@@ -62,8 +67,26 @@ export function ShareImage({ id, label, frame = 0 }: { id: string; label?: strin
   const animated = (meta?.frames ?? 1) > 1;
   const inputAnimated = (original?.meta.frames ?? 1) > 1;
   const folder = settings?.effective_output_dir;
-  const writeBlocked = busy || !ready || !folder || !!uncertain;
+  const writeBlocked = busy || !ready || (!hosted && !folder) || !!uncertain;
   const extension = meta?.format === "JPEG" ? "jpg" : meta?.format === "HEIF" ? "heic" : meta?.format.toLowerCase();
+  const safeBaseName = (meta?.label ?? "badshop").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "") || "badshop";
+  const downloadFilename = `${safeBaseName}.${extension ?? "png"}`;
+
+  async function downloadImage(artifactId: string) {
+    clearExportNotice();
+    const payload = artifactId === targetId && data?.blob && data.mime === data.meta.mime
+      ? data : await rpc.media("artifacts.get", { id: artifactId });
+    const targetMeta = payload.meta;
+    const ext = targetMeta.format === "JPEG" ? "jpg" : targetMeta.format === "HEIF" ? "heic" : targetMeta.format.toLowerCase();
+    const base = (targetMeta.label || "badshop").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "") || "badshop";
+    const filename = `${base}.${ext}`;
+    downloadBlob(payload.blob, filename);
+    if (includeCredits) {
+      const creditInfo = artifactId === targetId && credits ? credits : await rpc.request("credits.get", { artifact_id: artifactId });
+      downloadBlob(new Blob([JSON.stringify(creditInfo, null, 2)], { type: "application/json" }), `${filename}.credits.json`);
+    }
+    useUI.getState().set({ notice: `Downloaded ${filename}` });
+  }
 
   async function reportSaved(path: string) {
     useUI.getState().set({ notice: `Exported to ${path}` });
@@ -76,10 +99,14 @@ export function ShareImage({ id, label, frame = 0 }: { id: string; label?: strin
 
   function clearExportNotice() {
     const ui = useUI.getState();
-    if (ui.notice?.startsWith("Exported to ")) ui.set({ notice: null });
+    if (ui.notice?.startsWith("Exported to ") || ui.notice?.startsWith("Downloaded ")) ui.set({ notice: null });
   }
 
-  async function saveImage(artifactId: string) {
+  async function saveImage(artifactId: string, onServer = false) {
+    if (hosted && !onServer) {
+      await downloadImage(artifactId);
+      return;
+    }
     if (!folder || uncertain) return;
     clearExportNotice();
     let written: { path: string };
@@ -138,15 +165,22 @@ export function ShareImage({ id, label, frame = 0 }: { id: string; label?: strin
   return <section className="share-image" aria-label="Share selected image">
     <h2>{label ?? "Share image"}</h2>
     {preparedTarget && <p><strong>Prepared export</strong></p>}
-    {imageUrl(thumbnail) && <img className="share-preview" src={imageUrl(thumbnail)} alt="Selected image preview" />}
-    <p>{meta ? `${meta.width} × ${meta.height} · ${meta.format} · ${data.byteLength.toLocaleString()} bytes` : "Loading image…"}</p>
+    {imageUrl(animated ? data : (preview ?? data)) && <img className="share-preview" src={imageUrl(animated ? data : (preview ?? data))} alt="Selected image preview" />}
+    {loadError && <p role="alert">Could not load this image: {loadError.message} <button onClick={() => void refetch()}>Retry image</button></p>}
+    <p>{meta ? `${meta.width} × ${meta.height} · ${meta.format} · ${data.byteLength.toLocaleString()} bytes${session ? ` · Revision ${session.document_revision}` : ""}` : "Loading image…"}</p>
     {animated && <p>Copy uses frame {targetFrame + 1} of {meta?.frames}. Save original keeps the animation.</p>}
-    <p className="share-destination">Save to: {folder ?? "Loading output folder…"}</p>
-    {meta && <p className="share-destination">Filename: {meta.label}.{extension}</p>}
-    <p><button disabled={busy || !ready} onClick={() => void perform(async () => {
-      const path = await pickFolder();
-      if (path) await action("settings.set", { values: { output_dir: path } });
-    })}>Change folder</button> <span className="muted">Used for future exports too</span></p>
+    {hosted ? <>
+      <p className="share-destination">Destination: Browser download. Check your device’s downloads.</p>
+      <p>Server copies go to {folder ?? "the server output folder"}. The operator may use temporary storage.</p>
+      {meta && <p className="share-destination">Filename: {downloadFilename}</p>}
+    </> : <>
+      <p className="share-destination">Save to: {folder ?? "Loading output folder…"}</p>
+      {meta && <p className="share-destination">Filename: {meta.label}.{extension}</p>}
+      <p><button disabled={busy || !ready} onClick={() => void perform(async () => {
+        const path = await pickFolder();
+        if (path) await action("settings.set", { values: { output_dir: path } });
+      })}>Change folder</button> <span className="muted">Used for future exports too</span></p>
+    </>}
     {!ready && <p className="muted">Wait for BadShop to reconnect before sharing.</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
     {uncertain && <div>
@@ -157,14 +191,31 @@ export function ShareImage({ id, label, frame = 0 }: { id: string; label?: strin
     <div className="share-actions">
       <CopyImage id={targetId} frame={targetFrame} animated={animated} disabled={!meta || !ready || busy} />
       <button className="primary" disabled={writeBlocked || !meta} onClick={() => void perform(() => saveImage(targetId))}>
-        {animated ? "Save original" : "Save image"}
+        {hosted ? (animated ? "Download original" : "Download image") : (animated ? "Save original" : "Save image")}
       </button>
-      <RemixShare key={targetId} id={targetId} />
+      {!hosted && !native && (
+        <button disabled={busy || !ready || !meta} onClick={() => void perform(() => downloadImage(targetId))}>
+          Download to browser
+        </button>
+      )}
+      {hosted && <button disabled={writeBlocked || !folder || !meta} onClick={() => void perform(() => saveImage(targetId, true))}>
+        Save image on server
+      </button>}
+      <RemixShare key={targetId} id={targetId} hosted={hosted} />
     </div>
+    {(session?.retained_hidden_artifacts ?? 0) > 0 && (
+      <p className="muted">
+        An image export contains the chosen image. Editable remixes also include its source pictures and edits. Full .badshop project saves currently retain {session?.retained_hidden_artifacts} hidden image(s) from undo history or other takes unless you save a clean copy.
+      </p>
+    )}
     <label><input type="checkbox" checked={includeCredits} onChange={e => setIncludeCredits(e.target.checked)} /> Save source credits alongside the image</label>
+    {!native && credits && <button type="button" onClick={() => downloadBlob(
+      new Blob([JSON.stringify(credits, null, 2)], { type: "application/json" }), `${downloadFilename}.credits.json`,
+    )}>Download credits</button>}
     {creditError && <p role="alert">Credits could not be loaded: {creditError.message}</p>}
     {credits && <details><summary>Source credits ({credits.sources.length})</summary>
       {credits.sources.map((source, index) => <p key={index}>{[source.title, source.creator, source.license, source.page ?? source.url].filter(Boolean).map(String).join(" · ")}</p>)}
+      <details><summary>Exact credit file</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(credits, null, 2)}</pre></details>
       {!credits.sources.length && <p>No source credits recorded. Check the rights to your imported images before publishing.</p>}
     </details>}
     <details><summary>Size and format</summary>

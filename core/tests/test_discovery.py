@@ -13,6 +13,17 @@ from badshop.tools.runner import run_tool
 from memstore import MemoryStore
 
 
+@pytest.mark.parametrize("label, accepted", [
+    ("Not CC0", False), ("Possibly public domain", False), ("PDM / CC-BY-SA", False),
+    ("CC0 except for the image", False), ("Public domain?", False),
+    ("CC0-1.0", True), ("Public Domain Mark 1.0", True),
+    ("https://creativecommons.org/publicdomain/zero/1.0/", True),
+    ("https://example.org/not-publicdomain/", False),
+])
+def test_only_affirmative_rights_statements_pass_the_filter(label, accepted):
+    assert discovery.is_public_domain_license(label) is accepted
+
+
 def encoded(image, fmt="PNG"):
     stream = io.BytesIO()
     image.save(stream, fmt)

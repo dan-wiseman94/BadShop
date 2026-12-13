@@ -7,7 +7,7 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { useDocumentProjection } from '../documentProjection';
 import Markdown from "react-markdown";
 import { ArrowUp, Square, Paperclip, Scissors, Check, X, SlidersHorizontal, RotateCcw } from "lucide-react";
-import { action, run, useSession } from "../data";
+import { action, run, useCoreQuery, useSession } from "../data";
 import { useUI } from "../store";
 import { useStream } from '../stream';
 import { ArtifactThumb } from "./Viewer";
@@ -47,6 +47,8 @@ export function Chat({
 }) {
   const { data: session } = useSession();
   const { stepsById } = useDocumentProjection(session);
+  const { data: profiles } = useCoreQuery("providers.list");
+  const destination = profiles?.find(profile => profile.id === session?.provider_profile_id);
   const text = useUI(state => state.chatDraft);
   const classic = useUI(state => state.theme === "classic");
   const setText = useUI(state => state.setChatDraft);
@@ -349,6 +351,20 @@ export function Chat({
             disabled={!ready || needsProvider || session?.turn_running}
             onChange={(event) => run(() => action("chat.finish_checkpoint", { enabled: event.target.checked }))} /> Pause before finishing effects</label>
         <SelectField
+          label="Visual context"
+          labelClassName="creative-direction"
+          aria-label="Visual context"
+          value={session?.model_context_mode ?? "project"}
+          disabled={!ready || sending || session?.turn_running}
+          onChange={(event) => run(() => action("session.set_context_mode", {
+            mode: event.target.value as "project" | "attachments_only",
+          }))}
+          options={[
+            ["project", "Active canvas & recent edits"] as const,
+            ["attachments_only", "Attached images only"] as const,
+          ]}
+        />
+        <SelectField
           label="Novelty"
           labelClassName="creative-direction"
           aria-label="Novelty direction"
@@ -377,17 +393,47 @@ export function Chat({
         />
         </details>
         {session?.provider_usage && <details>
-          <summary>Last model request</summary>
+          <summary>Last model turn</summary>
           <p>{session.provider_usage.actual_model ?? session.provider_usage.requested_model ?? 'Model not reported'}
-            {' · '}{(session.provider_usage.duration_ms / 1000).toFixed(1)} seconds
-            {' · '}{Math.ceil(session.provider_usage.request_bytes / 1024)} KiB sent.</p>
-          <p>Input tokens: {session.provider_usage.input_tokens ?? 'not reported'}.
-            {' '}Output tokens: {session.provider_usage.output_tokens ?? 'not reported'}. Cost is not estimated.</p>
+            {(session.provider_usage.turn_requests ?? 1) > 1 ? ` · ${session.provider_usage.turn_requests} requests` : ''}
+            {' · '}{(((session.provider_usage.turn_duration_ms && session.provider_usage.turn_duration_ms > 0)
+              ? session.provider_usage.turn_duration_ms : session.provider_usage.duration_ms) / 1000).toFixed(1)} seconds
+            {' · '}{Math.ceil(((session.provider_usage.turn_request_bytes && session.provider_usage.turn_request_bytes > 0)
+              ? session.provider_usage.turn_request_bytes : session.provider_usage.request_bytes) / 1024)} KiB estimated before transport.</p>
+          <p>Input tokens: {(session.provider_usage.turn_input_tokens ?? session.provider_usage.input_tokens) ?? 'not reported'}.
+            {' '}Output tokens: {(session.provider_usage.turn_output_tokens ?? session.provider_usage.output_tokens) ?? 'not reported'}.
+            {(session.provider_usage.turn_missing_usage ?? 0) > 0 ? ` (${session.provider_usage.turn_missing_usage} request(s) did not report token counts.)` : ''}
+            {' '}Cost is not estimated.</p>
           {!!session.provider_usage.omitted_turns && <p>{session.provider_usage.omitted_turns} older turns were omitted
             {' '}to stay within the context budget. The complete history remains in your project.</p>}
         </details>}
+        {session && !needsProvider && (() => {
+          const autoContext = session.model_context_mode === "attachments_only" ? [] : (session.context_preview_ids ?? []);
+          const attached = [...new Set(attachments)].filter(aid => !!session.artifacts[aid]);
+          const implicit = autoContext.filter(aid => !attached.includes(aid) && !!session.artifacts[aid]);
+          const outgoing = [...attached, ...implicit];
+          return (
+            <div className="outgoing-context-note" aria-label="Images visible to AI">
+              <strong>{destination ? `${destination.label} · ${destination.model || destination.cli}` : session.scripted_provider ? "Scripted provider" : session.provider_profile_id}</strong>
+              <small>{session.model_context_mode === "attachments_only" ? "This brief, attached images and this turn’s results only."
+                : "Includes recent conversation, project notes and tool results."}</small>
+              <small className="muted">
+                {outgoing.length === 0
+                  ? (session.model_context_mode === "attachments_only"
+                      ? "Attached images only: no project images will be sent until you attach one."
+                      : "No project images in AI context yet.")
+                  : `Context: ${outgoing.length} image${outgoing.length === 1 ? "" : "s"} (${attached.length} attached${implicit.length ? `, ${implicit.length} from active project` : ""}).`}
+              </small>
+              {destination?.kind === "cli" ? <small>CLI tools request images as needed. The CLI controls its own retention.</small>
+                : outgoing.length > 0 && <small>Up to 8 previews per request, subject to size limits.</small>}
+              {!!implicit.length && <div className="attachments">{implicit.map(aid =>
+                <ArtifactThumb key={aid} id={aid} label={`From active project: ${session.artifacts[aid].label}`}
+                  onClick={() => { useUI.getState().set({ selectedArtifact: aid }); onViewImage?.(); }} />)}</div>}
+            </div>
+          );
+        })()}
 
-        <div className="attachments">
+        <div className="attachments" role="group" aria-label="Draft attachments">
           {attachments.map((id) => {
             const label = session?.artifacts?.[id]?.label ?? id.slice(0, 8);
             return (

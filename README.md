@@ -27,6 +27,30 @@ See [download choices](docs/downloads.md), [Windows setup](docs/windows.md) or
 [macOS setup](docs/macos.md) for your platform. No developer tools or AI account are
 needed to try Quick ideas and manual editing in the installed app.
 
+## Make your first edit
+
+1. Choose **Start with a quick idea** (or **Start with my picture**), pick a card, and
+   edit its headline and punchline. Use the bundled CC0 pigeon or **Add my own image**
+   (two-panel formats let you choose a distinct second picture right away), then click
+   **Make this shitpost**.
+2. Revise captions or slot pictures in **Edit this joke** and click **Apply changes**.
+   To run cutouts, text, stickers or effects step-by-step, switch the header toggle to
+   **Edit** or open **More tools**, then inspect or replay steps in **History**.
+3. Click **Copy image** or **Share → Save image** (in hosted browser mode,
+   **Share → Download image**) to deliver the exact pixels. On desktop, the default
+   export folder is **Pictures/badshop** (**Settings → Preferences → Output folder**).
+4. Save a `.badshop` project with **Ctrl+S** (or **Download project** in hosted browser
+   mode) to keep editable steps, and reopen it with **Ctrl+O**. Exporting an image and
+   saving a project are separate actions. An editable project can include originals,
+   history and chat. See [what a clean copy and a remix include](docs/privacy.md).
+   For a browser download, check the file on your device before switching projects.
+
+Autosave offers recovery after an interruption. Save important projects explicitly.
+
+Continue with [the Quick idea tutorial](docs/tutorials/first-shitpost.md),
+[manual tools and replay](docs/tutorials/edit-and-replay.md), or
+[playful workflows](docs/playful-workflows.md) for reusable characters, reactions and remixes.
+
 ## Start the dev stack
 
 Run these commands from the repository root, the folder containing this README.
@@ -119,27 +143,6 @@ uv run --project core --locked python scripts/verify.py doctor
 ```
 
 `doctor` reports prerequisites; it does not prove the app builds or runs.
-
-## Make your first edit
-
-1. Choose **Start with a quick idea**, pick a card, and edit its headline and punchline.
-   Use the bundled pigeon or **Add my own image**, then click **Make this shitpost**.
-2. Use **Change caption only** to revise the joke. To explore tools and the timeline,
-   open **Art director / All tools**. Run an effect, select its History step, change
-   parameters and replay it.
-3. Use **Copy image** or **Export → Save image file** to share the result.
-   The default export folder is **Pictures/badshop**; change it in
-   **Settings → Preferences → Output folder**.
-4. Save a `.badshop` project with **Ctrl+S** to keep the editable steps, then reopen
-   it with **Ctrl+O**. On macOS use **Cmd**. Exporting an image and saving a project
-   are separate actions.
-
-Autosave offers recovery after an interruption. Save important projects explicitly.
-Earlier installers may offer **Edit a photo without AI** instead of Quick ideas.
-
-Continue with [the Quick idea tutorial](docs/tutorials/first-shitpost.md),
-[manual tools and replay](docs/tutorials/edit-and-replay.md), or
-[playful workflows](docs/playful-workflows.md) for reusable characters, reactions and remixes.
 
 ## Optional AI setup
 

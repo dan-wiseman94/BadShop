@@ -203,6 +203,9 @@ def manual_edit(session, name: str):
                 if session.data.active_branch_id is None:
                     session.data.active_branch_id = active
                     session.data.branches[active] = after.model_copy(update={"name": "Original"})
+                elif active in session.data.branches:
+                    old = session.data.branches[active]
+                    session.data.branches[active] = after.model_copy(update={"name": old.name, "automatic": old.automatic})
                 session.data.manual_undo = [*session.data.manual_undo, before][-30:]
                 session.data.manual_redo.clear()
             session.data.collect_history()

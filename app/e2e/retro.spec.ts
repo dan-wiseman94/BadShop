@@ -19,9 +19,12 @@ test("retro catalog, persisted defaults, recipes and credited export use real co
   await page
     .getByRole("button", { name: "88 x 31 web button 1990s", exact: false })
     .click();
-  await page
-    .getByRole("button", { name: "Favorite 88 x 31 web button", exact: true })
-    .click();
+  // The selected tile is optimistic. Wait for each committed preference to reach
+  // the renderer before sending the next revision-guarded action.
+  await expect(page.getByTitle("Undo creative settings", { exact: true })).toBeAttached();
+  const favorite = page.getByRole("button", { name: "Favorite 88 x 31 web button", exact: true });
+  await favorite.click();
+  await expect(favorite).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Title", { exact: true }).fill("HELLO");
   await page
     .getByRole("button", { name: "Build retro layout", exact: true })
@@ -45,6 +48,7 @@ test("retro catalog, persisted defaults, recipes and credited export use real co
   await core.call("session.open", { path: saved });
   const reopened = (await core.call("session.get")) as Session;
   expect(reopened.creative?.style).toBe("badge");
+  expect(reopened.creative?.favorite_styles).toContain("badge");
   expect(reopened.recipes).toHaveLength(1);
   await page.screenshot({ path: test.info().outputPath("retro-catalog.png") });
   const credits = (await core.call("credits.export", {
