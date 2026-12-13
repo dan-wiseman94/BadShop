@@ -96,6 +96,7 @@ test("manual editing, replay, a fresh process reopen and export preserve the act
   await deepfry(page);
   const before = await snapshot(emptyCore);
   expect(before.steps[1].params.image).toBe(before.steps[0].outputs[0]);
+  const original = await expectImage(page, emptyCore, before.steps[1].outputs[0]);
   await page.locator(".step").first().click();
   const detail = page.locator(".step-detail");
   await detail.getByText("Advanced controls", { exact: true }).click();
@@ -130,15 +131,7 @@ test("manual editing, replay, a fresh process reopen and export preserve the act
     const restored = await snapshot(fresh);
     expect(restored.id).toBe(edited.id);
     expect(restored.steps).toEqual(edited.steps);
-    // Saving intentionally drops superseded replay outputs. Keep every imported
-    // source/working copy and the active dependency chain, with exact metadata.
-    const required = new Set([
-      ...Object.values(edited.artifacts).filter(artifact => !artifact.produced_by).map(artifact => artifact.id),
-      ...edited.steps.flatMap(step => step.outputs),
-    ]);
-    expect(restored.artifacts).toEqual(Object.fromEntries(
-      [...required].map(id => [id, edited.artifacts[id]]),
-    ));
+    expect(restored.artifacts).toEqual(edited.artifacts);
     await reopened.locator(".step").last().click();
     expect(await expectImage(reopened, fresh, edited.steps[1].outputs[0])).toEqual(expected);
     const first = await exported(reopened);
@@ -151,7 +144,32 @@ test("manual editing, replay, a fresh process reopen and export preserve the act
     expect((await exported(reopened, second.filename)).bytes).toEqual(input);
     expect(input).not.toEqual(expected);
     expect(await readFile(project)).toEqual(savedFile);
+
+    // A full project retains the pre-replay outputs for Undo, even in a fresh profile.
+    await reopened.getByRole("button", { name: "After", exact: true }).click();
+    await reopened.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect.poll(async () => (await snapshot(fresh)).steps).toEqual(before.steps);
+    expect(await expectImage(reopened, fresh, before.steps[1].outputs[0])).toEqual(original);
+    await reopened.getByRole("button", { name: "Redo", exact: true }).click();
+    await expect.poll(async () => (await snapshot(fresh)).steps).toEqual(edited.steps);
+    expect(await expectImage(reopened, fresh, edited.steps[1].outputs[0])).toEqual(expected);
     await reopened.close();
+
+    // Only a clean copy drops the superseded outputs. Keep exact metadata for
+    // every imported source/working copy and the active dependency chain.
+    const clean = path.join(emptyCore.folder, "edited-clean.badshop");
+    await fresh.call("session.save_as", { path: clean, clean_copy: true });
+    await fresh.call("session.open", { path: clean });
+    const cleaned = await snapshot(fresh);
+    expect(cleaned.steps).toEqual(edited.steps);
+    expect(cleaned.manual_history).toEqual({ undo: null, redo: null });
+    const required = new Set([
+      ...Object.values(edited.artifacts).filter(artifact => !artifact.produced_by).map(artifact => artifact.id),
+      ...edited.steps.flatMap(step => step.outputs),
+    ]);
+    expect(cleaned.artifacts).toEqual(Object.fromEntries(
+      [...required].map(id => [id, edited.artifacts[id]]),
+    ));
   } finally { await fresh.close(); }
 });
 
@@ -230,6 +248,11 @@ test("Versions compares stored pixels without switching and preserves renamed ta
   const second = await core.call("tools.run", {
     tool: "deepfry", params: { image: first.outputs[0], seed: 73, level: 2 },
   }) as Session["steps"][number];
+  // A tool run from another client must not replace the selected output.
+  const showFinal = page.getByRole("button", { name: "Return to final result", exact: true });
+  await expect(showFinal).toBeVisible();
+  await expectImageBytes(page.locator(".canvas-image"), original.data);
+  await showFinal.click();
   const expectedBytes = await expectImage(page, core, second.outputs[0]);
   const secondImage = Buffer.from(expectedBytes).toString("base64");
 
@@ -281,7 +304,8 @@ test("Versions protects a dirty Quick ideas draft until the user chooses to disc
   await page.getByRole("button", { name: "Start with a quick idea" }).click();
   await page.getByRole("button", { name: /An error with no solution/ }).click();
   await page.getByRole("button", { name: "Make this shitpost" }).click();
-  const edit = page.getByRole("textbox", { name: "Headline", exact: true });
+  const edit = page.getByRole("form", { name: "Edit this joke" })
+    .getByRole("textbox", { name: "Headline", exact: true });
   await expect(edit).toBeVisible();
   const versions = page.getByRole("button", { name: "Versions", exact: true });
   const panel = page.getByRole("dialog", { name: "Versions", exact: true });

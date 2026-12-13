@@ -232,9 +232,10 @@ test("every optional editing asset can be downloaded from onboarding", async ({ 
       const respond = (result: unknown) => client.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
       if (request.method === "assets.status") return respond(assets);
       if (request.method === "assets.download") {
-        // Download UI contract only; the transfer is simulated to avoid model/font downloads.
+        // Simulate a successful transfer and checksum check without downloading models or fonts.
         const asset = assets.find(asset => asset.name === request.params.name)!;
         asset.present = true;
+        asset.verified = true;
         return respond({ path: `/isolated-test/${asset.name}` });
       }
       server.send(frame);
@@ -248,7 +249,7 @@ test("every optional editing asset can be downloaded from onboarding", async ({ 
   await expect(rows).toHaveCount(4);
   for (const row of await rows.all()) {
     await row.getByRole("button", { name: "Download", exact: true }).click();
-    await expect(row.getByText("Downloaded", { exact: true })).toBeVisible();
+    await expect(row.getByText("Downloaded · Verified", { exact: true })).toBeVisible();
     await expect(row.getByRole("button")).toHaveCount(0);
   }
   await welcome.getByRole("button", { name: "Start making badshops" }).click();

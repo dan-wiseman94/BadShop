@@ -388,6 +388,8 @@ export default function App() {
     };
   }, [importBatch]);
   const save = useCallback((as = false, cleanCopy = false, browserCopy = false) => run(async () => {
+    if (useUI.getState().status !== "ready")
+      throw new Error("Wait for the core to reconnect before changing or saving the session.");
     if (!(await beforeChangingProject("save"))) return false;
     return browserCopy ? downloadProject(cleanCopy) : documents.save(as, undefined, cleanCopy);
   }), [beforeChangingProject, documents.save, downloadProject]);

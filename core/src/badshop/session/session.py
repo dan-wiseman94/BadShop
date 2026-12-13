@@ -141,6 +141,8 @@ class Session:
                  emit: Emit | None = None, output_dir: Path | None = None,
                  on_change: Callable[[], None] | None = None, decoder=None):
         self.data, self.artifacts = data, artifacts
+        self._history_refs: dict[str, tuple[set[str], bool]] = {}
+        self._ref_producers: dict[str, str | None] = {}
         self.incarnation = uuid.uuid4().hex  # reopening the same saved ID creates a new live owner
         if decoder is not None:
             self.artifacts.decoder = decoder
@@ -998,7 +1000,13 @@ class Session:
         return ids & set(self.artifacts.ids())
 
     def referenced_ids(self) -> set[str]:
-        return referenced_ids(self.data, self.artifacts.meta)
+        # History revisions are immutable, but short IDs and named steps resolve
+        # against the current artifact catalog. Never reuse those matches across changes.
+        producers = {aid: item.produced_by for aid, item in self.artifacts.meta.items()}
+        if producers != self._ref_producers:
+            self._history_refs.clear()
+            self._ref_producers = producers
+        return referenced_ids(self.data, self.artifacts.meta, history_refs=self._history_refs)
 
 
 def _collect_timeline_refs(steps: list[Step], messages: list[Message], transcript: list[dict],
@@ -1018,7 +1026,8 @@ def _collect_timeline_refs(steps: list[Step], messages: list[Message], transcrip
     return has_unknown_tool
 
 
-def referenced_ids(data: SessionData, meta: dict[str, ArtifactMeta]) -> set[str]:
+def referenced_ids(data: SessionData, meta: dict[str, ArtifactMeta], *,
+                   history_refs: dict[str, tuple[set[str], bool]] | None = None) -> set[str]:
     """The artifacts the session still points at, which project save (Task 9) keeps: active and retained
     branch imports; every step's inputs and outputs (and a stopped replay's previous_outputs); the images
     in messages; what each step a message names made first (its produced_by); every artifact whose short id
@@ -1033,12 +1042,23 @@ def referenced_ids(data: SessionData, meta: dict[str, ArtifactMeta]) -> set[str]
         by_short.setdefault(short(i), []).append(i)
     ids.update(data.creative.source_roles.values())
     unknown = _collect_timeline_refs(data.steps, data.messages, data.transcript, meta, ids, by_short)
-    for branch in [*data.branches.values(), *data.manual_undo, *data.manual_redo]:
+    if history_refs is None:
+        history_refs = {}
+    branches = [*data.branches.values(), *data.manual_undo, *data.manual_redo]
+    for revision in history_refs.keys() - {branch.revision for branch in branches}:
+        del history_refs[revision]
+    for branch in branches:
         ids.update(branch.artifact_ids)
         ids.update(branch.creative.source_roles.values())
         if branch.revision in data.history_nodes:
-            state = data.branch_state(branch)
-            unknown = _collect_timeline_refs(state.steps, state.messages, state.transcript, meta, ids, by_short) or unknown
+            if branch.revision not in history_refs:
+                state = data.branch_state(branch)
+                refs: set[str] = set()
+                opaque = _collect_timeline_refs(state.steps, state.messages, state.transcript, meta, refs, by_short)
+                history_refs[branch.revision] = refs, opaque
+            refs, opaque = history_refs[branch.revision]
+            ids.update(refs)
+            unknown |= opaque
     if unknown:
         ids.update(meta)  # opaque tool parameters cannot authorize reachability pruning
     pending = list(ids)

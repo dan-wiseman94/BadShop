@@ -433,7 +433,7 @@ export function Chat({
           );
         })()}
 
-        <div className="attachments">
+        <div className="attachments" role="group" aria-label="Draft attachments">
           {attachments.map((id) => {
             const label = session?.artifacts?.[id]?.label ?? id.slice(0, 8);
             return (

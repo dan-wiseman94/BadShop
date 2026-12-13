@@ -8,6 +8,7 @@ test("temporary socket loss preserves unsent messages, attachments, selected ima
   core,
 }) => {
   const session = (await core.call("session.get")) as Session;
+  const draftImages = page.getByLabel("Draft attachments", { exact: true }).locator("img");
   const image = Object.keys(session.artifacts)[0];
   await core.call("tools.run", {
     tool: "deepfry",
@@ -32,7 +33,7 @@ test("temporary socket loss preserves unsent messages, attachments, selected ima
   await page
     .getByLabel("Import image files")
     .setInputFiles(path.join(root, "core/tests/fixtures/trump.png"));
-  await expect(page.locator(".attachments img")).toHaveCount(1);
+  await expect(draftImages).toHaveCount(1);
   await page
     .getByLabel("Message your agent")
     .fill("Unsent draft after reconnect");
@@ -47,7 +48,7 @@ test("temporary socket loss preserves unsent messages, attachments, selected ima
   await expect(
     page.locator(".step-detail").getByLabel("Seed", { exact: false }),
   ).toHaveValue("99");
-  await expect(page.locator(".attachments img")).toHaveCount(1);
+  await expect(draftImages).toHaveCount(1);
   await expect(page.locator(".canvas-image")).toHaveAttribute(
     "alt",
     /trump_work/,
@@ -67,6 +68,7 @@ for (const outcome of ["restored", "damaged", "older"] as const) {
     const { readFile, writeFile } = await import("node:fs/promises");
     const folder = path.join(core.folder, "restarting-core");
     const autosave = path.join(folder, "data/autosave/session.sqlite");
+    const draftImages = page.getByLabel("Draft attachments", { exact: true }).locator("img");
     const owned: Awaited<ReturnType<typeof startRecoveryCore>>[] = [];
     let restoreReply: string | Buffer | undefined;
     let releaseReply = () => {};
@@ -104,7 +106,7 @@ for (const outcome of ["restored", "damaged", "older"] as const) {
       await page
         .getByLabel("Import image files")
         .setInputFiles(path.join(root, "core/tests/fixtures/lincoln.png"));
-      await expect(page.locator(".attachments img")).toHaveCount(1);
+      await expect(draftImages).toHaveCount(1);
       const olderSave = await readFile(autosave);
       await page.getByRole("button", { name: "Run tool", exact: true }).click();
       await page.getByLabel("Search tools").fill("deepfry");
@@ -122,7 +124,7 @@ for (const outcome of ["restored", "damaged", "older"] as const) {
       await page
         .getByLabel("Import image files")
         .setInputFiles(path.join(root, "core/tests/fixtures/trump.png"));
-      await expect(page.locator(".attachments img")).toHaveCount(2);
+      await expect(draftImages).toHaveCount(2);
       await page.getByRole("button", { name: "AI assistant", exact: true }).click();
       await page
         .getByLabel("Message your agent")
@@ -150,7 +152,7 @@ for (const outcome of ["restored", "damaged", "older"] as const) {
       await expect(page.getByLabel("Message your agent")).toHaveValue(
         "Draft survives real core recovery",
       );
-      await expect(page.locator(".attachments img")).toHaveCount(2);
+      await expect(draftImages).toHaveCount(2);
       await expect(
         page.locator(".step-detail").getByLabel("Seed", { exact: false }),
       ).toHaveValue("99");
@@ -165,7 +167,7 @@ for (const outcome of ["restored", "damaged", "older"] as const) {
           page.getByText("The core connection was lost."),
         ).toBeVisible();
         await expect(page.locator(".workbench")).toBeHidden();
-        await expect(page.locator(".attachments img")).toHaveCount(2);
+        await expect(draftImages).toHaveCount(2);
         await expect(
           page.locator(".step-detail").getByLabel("Seed", { exact: false }),
         ).toHaveValue("99");
@@ -173,7 +175,7 @@ for (const outcome of ["restored", "damaged", "older"] as const) {
         await expect(
           page.getByText("Connected", { exact: true }),
         ).toBeVisible();
-        await expect(page.locator(".attachments img")).toHaveCount(
+        await expect(draftImages).toHaveCount(
           outcome === "older" ? 1 : 2,
         );
         if (outcome === "older") {
@@ -208,6 +210,7 @@ for (const persisted of [false, true]) {
   }) => {
     const { rm } = await import("node:fs/promises");
     const folder = path.join(core.folder, "no-autosave-core");
+    const draftImages = page.getByLabel("Draft attachments", { exact: true }).locator("img");
     const owned: Awaited<ReturnType<typeof startRecoveryCore>>[] = [];
     try {
       const first = await startRecoveryCore(folder);
@@ -223,7 +226,7 @@ for (const persisted of [false, true]) {
         await page
           .getByLabel("Import image files")
           .setInputFiles(path.join(root, "core/tests/fixtures/lincoln.png"));
-        await expect(page.locator(".attachments img")).toHaveCount(1);
+        await expect(draftImages).toHaveCount(1);
       }
       await page.getByRole("button", { name: "AI assistant", exact: true }).click();
       await page
@@ -253,12 +256,13 @@ for (const persisted of [false, true]) {
           { timeout: 15000 },
         );
         await expect(page.locator(".workbench")).toBeHidden();
-        await expect(page.locator(".attachments img")).toHaveCount(1);
+        await expect(draftImages).toHaveCount(1);
       } else {
         await expect(
           page.getByText("Connected", { exact: true }),
         ).toBeVisible();
-        await expect(page.locator(".attachments img")).toHaveCount(0);
+        await expect(page.getByLabel("Draft attachments", { exact: true })).toHaveCount(1);
+        await expect(draftImages).toHaveCount(0);
       }
       await expect(page.getByLabel("Message your agent")).toHaveValue(
         "Typed draft without a recovery file",
