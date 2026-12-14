@@ -13,9 +13,12 @@ def git(root: Path, *args: str) -> str:
     return subprocess.check_output(['git', '-C', str(root), *args], text=True, encoding='utf-8').strip()
 
 
-def changed_paths(root: Path, base: str = 'HEAD') -> list[str]:
-    paths = subprocess.check_output(['git', '-C', str(root), 'diff', '--name-only', '-z', base]).split(b'\0')
-    paths += subprocess.check_output(['git', '-C', str(root), 'ls-files', '--others', '--exclude-standard', '-z']).split(b'\0')
+def changed_paths(root: Path, base: str = 'HEAD', *, include_untracked: bool = True) -> list[str]:
+    command = ['git', '-C', str(root)]
+    # A rename must include the old path as a deletion, not look like a copy.
+    paths = subprocess.check_output([*command, 'diff', '--no-renames', '--name-only', '-z', base]).split(b'\0')
+    if include_untracked:
+        paths += subprocess.check_output([*command, 'ls-files', '--others', '--exclude-standard', '-z']).split(b'\0')
     return sorted({p.decode('utf-8') for p in paths if p})
 
 

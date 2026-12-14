@@ -325,8 +325,43 @@ artifacts/verification/wsl-sync.json for change detection. Review wsl-ready.json
 the revision and suggested ports. Strict binding protects the launch race.
 
 Run focused commands through the private launcher after changing into that
-worktree. Use broader modes only for a stated coverage/release reason. Copy Linux
-evidence into the Windows task when needed for review.
+worktree. Use broader modes only for a stated coverage/release reason.
+
+### Verification receipts and optional WSL export
+
+The verifier writes `summary.running.json` before checks, invalidating any prior
+receipt in that output directory. `summary.json` still records individual stages.
+On completion, `summary.receipt.json` records the exact selection, platform,
+start/end source fingerprints, exit status, focused counts when known and SHA-256
+hashes of the summary and required evidence. A retained running marker, missing
+receipt, missing evidence or changed fingerprint cannot establish a current pass.
+A receipt can also describe a failure. It is not a signature or release approval.
+Use a new output folder for each attempt to preserve previous evidence.
+
+Nothing is exported by default. To copy a result from a prepared WSL checkout,
+configure a pairing ID for the **specific Windows worktree** in MissionControl.
+Pass both flags to that run inside WSL, using the same ID (1–64 ASCII letters,
+digits, underscores or hyphens) and the mounted root of that worktree:
+
+```sh
+./verify.sh python --python-test core/tests/test_sheets.py::test_invalid_grid_creates_no_partial_output_artifacts \
+  --mc-export /mnt/c/dev/BadShop-task --mc-pair review_1
+```
+
+The producer uses `wslpath`, Windows interop (`py.exe -3`, Python 3.12+), and
+Git for Windows to check the destination, including linked worktrees and junctions.
+Both `wsl-sync.json` and `wsl-ready.json` must agree with the tested inputs.
+Omitted untracked files, extra Linux edits or a different target fingerprint block
+publication. Prepare again with the relevant `--include` paths; do not include
+private files to force a match. Only use non-sensitive tests and selectors:
+logs and test reports are copied verbatim. Detection of common credentials is a
+precaution, not a guarantee that arbitrary test output is safe to share.
+
+Look for `Exported WSL evidence:` and a new `artifacts/verification/mc-wsl-<runId>/`
+under the selected Windows root. Only the summary, receipt and allowlisted hashed
+evidence are staged and published together. A refused transfer is reported separately;
+the verifier's exit code still describes the checks. This remains Linux/WSL proof,
+not a Windows runtime or installer check.
 
 ## Versioned development skills
 

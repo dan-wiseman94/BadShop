@@ -24,8 +24,7 @@ def safe_relative(value: str) -> str:
 
 def export(root: Path, output: Path, includes: list[str]) -> Path:
     output.mkdir(parents=True, exist_ok=True)
-    tracked = subprocess.check_output(['git', '-C', str(root), 'diff', '--name-only', '-z', 'HEAD'])
-    paths = {p.decode() for p in tracked.split(b'\0') if p}
+    paths = set(changed_paths(root, include_untracked=False))
     untracked = set(changed_paths(root)) - paths
     for raw in includes:
         relative = safe_relative(raw.rstrip('/'))

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -101,6 +102,27 @@ class SkillsTests(unittest.TestCase):
 
 
 class TransferTests(unittest.TestCase):
+    def test_staged_rename_differs_from_copy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)/'source'
+            repository(source)
+            git(source, 'config', 'diff.renames', 'true')
+            digest = file_hash(source/'shared.txt')
+
+            def manifest():
+                with zipfile.ZipFile(export(source, Path(folder)/'transfer', [])) as archive:
+                    return json.loads(archive.read('manifest.json'))
+
+            git(source, 'mv', 'shared.txt', 'new.txt')
+            renamed = manifest()
+            git(source, 'restore', '--source=HEAD', '--staged', '--worktree', 'shared.txt')
+            copied = manifest()
+
+            self.assertEqual(copied['files'], {'new.txt': digest})
+            self.assertEqual(renamed['files'], {'new.txt': digest, 'shared.txt': None})
+            self.assertEqual(renamed['source']['changes'], renamed['files'])
+            self.assertNotEqual(renamed['source']['fingerprint'], copied['source']['fingerprint'])
+
     def test_exact_revision_repeat_sync_and_refusal_of_linux_edits(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
