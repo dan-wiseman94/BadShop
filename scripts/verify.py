@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -17,6 +18,7 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dev_context import snapshot, private_ports, checkout_lock
+import proof_receipt as proof
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ('python', 'component', 'quick', 'browser', 'desktop', 'all', 'doctor')
@@ -86,9 +88,9 @@ class Checks:
 
     def record(self, name: str, status: str, **detail) -> bool:
         self.results.append({'name': name, 'status': status, **detail})
-        (self.output / 'summary.json').write_text(json.dumps({
+        self.summary_digest = proof.atomic_json(self.output / 'summary.json', {
             'root': str(ROOT), 'source': self.source, 'checks': self.results,
-        }, indent=2) + '\n')
+        })
         print(f'{status.upper()}: {name}', flush=True)
         return status == 'passed'
 
@@ -98,7 +100,10 @@ class Checks:
         print(f'\nRunning {name}; log: {log_path}', flush=True)
         start = time.monotonic()
         code, error = None, None
-        with log_path.open('w') as log:
+        for file in proof.DESKTOP.get(name, ()):
+            (self.output / file).unlink(missing_ok=True)
+        log_path.unlink(missing_ok=True)
+        with log_path.open('x') as log:
             log.write(f'cwd: {ROOT}\ncommand: {json.dumps(command)}\n\n')
             log.flush()
             try:
@@ -167,7 +172,14 @@ def main() -> int:
     parser.add_argument('--python-test', action='append', default=[], help='Exact pytest file or node ID')
     parser.add_argument('--component-test', action='append', default=[], help='Vitest file filter')
     parser.add_argument('--test-name', help='Vitest title or Playwright grep expression')
+    parser.add_argument('--mc-export', type=Path, help='WSL: mounted Windows worktree receiving the evidence')
+    parser.add_argument('--mc-pair', help='MissionControl pairing ID for --mc-export')
     args = parser.parse_args()
+    if args.mc_export is not None or args.mc_pair is not None:
+        if not args.mc_export or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.mc_pair or ''):
+            parser.error('--mc-export and --mc-pair (1-64 letters, digits, _ or -) are required together')
+        if proof.system() != 'linux-wsl' or not args.mc_export.is_absolute():
+            parser.error('--mc-export requires WSL and an absolute mounted Windows worktree')
     if args.mode is None:
         parser.print_help()
         return 0
@@ -192,9 +204,11 @@ def main() -> int:
     if any(not pattern.strip() or pattern.startswith('-') for pattern in args.browser_test):
         parser.error('--browser-test takes a file pattern, not a Playwright option')
     try:
-        with checkout_lock(ROOT / 'artifacts/verification/.lock'):
+        lock = ROOT / 'artifacts/verification/.lock'
+        proof.check_path(lock)
+        with checkout_lock(lock):
             return verify(args)
-    except RuntimeError as exc:
+    except (RuntimeError, OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -221,6 +235,7 @@ def focused(args: argparse.Namespace, checks: Checks, manager: list[str], env: d
             command += ['--workers', str(args.browser_workers)]
     passed = checks.run(f'{args.mode}-focused', command, env=env, timeout=1800)
     try:
+        proof.regular(report)
         if args.mode == 'python':
             suites = ET.parse(report).getroot().iter('testsuite')
             counts = list(suites)
@@ -246,8 +261,19 @@ def focused(args: argparse.Namespace, checks: Checks, manager: list[str], env: d
 def verify(args: argparse.Namespace) -> int:
     output = args.output or ROOT / 'artifacts/verification' / (
         datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + f'-{os.getpid()}')
+    proof.check_path(output.absolute())
     checks = Checks(output.resolve())
     print(f'Evidence: {checks.output}', flush=True)
+    marker = proof.begin(ROOT, args, checks)
+    code = run_checks(args, checks)
+    try:
+        proof.finish(marker, checks, code, args)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f'Proof unavailable: {exc}', file=sys.stderr)
+    return code
+
+
+def run_checks(args: argparse.Namespace, checks: Checks) -> int:
     try:
         if args.mode == 'doctor':
             return 0 if doctor(checks) else 1
