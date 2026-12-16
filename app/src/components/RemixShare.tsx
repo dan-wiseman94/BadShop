@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { action, useSession } from "../data";
 import { rpc } from "../rpc";
-import { downloadBlob, native, reveal } from "../native";
+import { android, downloadBlob, native, reveal } from "../native";
 import { useOperation } from "../useOperation";
 import { ArtifactThumb } from "./Viewer";
 
@@ -18,7 +18,7 @@ export function RemixShare({ id, hosted = false }: { id: string; hosted?: boolea
   async function downloadRemix() {
     const archive = await rpc.archive("remix.download", { artifact_id: id, expected_revision: revision, include_credits: credits });
     downloadBlob(archive.blob, archive.filename);
-    setNotice(`Downloaded ${archive.filename}`);
+    if (!android) setNotice(`Downloaded ${archive.filename}`);
   }
   return <details onToggle={e => setOpen(e.currentTarget.open)}><summary>Editable remix</summary>
     <p>Send an editable .badshop file. These pictures and their {preview.data?.step_count ?? "…"} edits will be included. Recipients can change the words and controls using Open project.</p>

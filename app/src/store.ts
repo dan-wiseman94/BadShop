@@ -10,7 +10,7 @@ export type PickRequest = {
 export type SelectedElement = { id: string; stepId: string; label: string; slotIndex?: number; focusText?: number };
 interface UIState {
   waking: boolean;
-  status: "starting" | "connecting" | "ready" | "disconnected" | "failed";
+  status: "starting" | "connecting" | "ready" | "disconnected" | "failed" | "signin";
   logPath?: string;
   selectedStep: string | null;
   selectedElement: SelectedElement | null;

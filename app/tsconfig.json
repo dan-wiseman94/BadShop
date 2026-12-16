@@ -16,5 +16,5 @@
     "noUnusedParameters": true,
     "types": ["vite/client", "vitest/globals", "node"]
   },
-  "include": ["src", "tests", "e2e", "*.ts"]
+  "include": ["src", "tests", "e2e", "android", "*.ts"]
 }

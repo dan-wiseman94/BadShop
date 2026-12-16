@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171a17">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; frame-src 'none'; base-uri 'none'">
+  <title>BadShop · On this phone</title>
+  <link rel="stylesheet" href="phone.css">
+  <script defer src="python/pyodide.js"></script>
+  <script defer src="engine.js"></script>
+  <script defer src="phone.js"></script>
+</head>
+<body>
+  <header><h1>badshop<span>✱</span></h1><a href="/index.html">Connect to server ↗</a></header>
+  <main>
+    <div class="label">ON THIS PHONE <span id="size"></span></div>
+    <div class="stage">
+      <img alt="Preview" hidden>
+      <section id="empty">
+        <h2>Make it worse.</h2>
+        <p>Choose a photo or try our pigeon.<br>Nothing leaves this phone.</p>
+        <button id="sample">Try the pigeon</button>
+      </section>
+    </div>
+    <input type="file" accept="image/jpeg,image/png,image/webp" hidden>
+    <div class="actions">
+      <button id="pick">Choose photo</button>
+      <button id="save" class="primary" disabled>Save PNG</button>
+    </div>
+    <p role="status">JPEG, PNG or WebP · up to 20 MP / 20 MiB</p>
+    <p role="alert" hidden></p>
+    <form>
+      <fieldset disabled>
+        <label>Headline<input name="headline" placeholder="WHEN YOU…" maxlength="100"></label>
+        <label>Punchline<input name="punchline" placeholder="…FORGET WHY" maxlength="100"></label>
+        <label>Type<select name="style"><option value="impact">Impact</option><option value="wordart">WordArt</option><option value="paint">Paint</option></select></label>
+        <label>Filter<select name="filter"><option value="">Original</option><option value="posterize">Posterize</option><option value="grayscale">B&amp;W</option><option value="invert">Invert</option><option value="solarize">Solarize</option><option value="emboss">Emboss</option><option value="sepia">Sepia</option><option value="edges">Edges</option></select></label>
+        <label>Deep fry <output for="fry">Off</output><input id="fry" type="range" name="level" min="0" max="5" value="0"></label>
+        <button class="primary" type="submit">Apply edits</button>
+        <button id="reset" type="button">Reset edits</button>
+        <button id="clear" type="button">Clear photo</button>
+      </fieldset>
+    </form>
+    <p>One local draft. Applying edits replaces the previous version. Reset returns to the original working copy.</p>
+  </main>
+</body>
+</html>

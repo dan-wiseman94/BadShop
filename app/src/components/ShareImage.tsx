@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { action, imageUrl, useArtifact, useCoreQuery, useSession } from "../data";
 import type { Params } from "../types";
 import { rpc, RpcError } from "../rpc";
-import { copyImage, downloadBlob, native, pickFolder, reveal } from "../native";
+import { android, copyImage, downloadBlob, native, pickFolder, reveal } from "../native";
 import { useUI } from "../store";
 import { useOperation } from "../useOperation";
 import { InputField, SelectField } from "./Fields";
@@ -80,12 +80,12 @@ export function ShareImage({ id, label, frame = 0 }: { id: string; label?: strin
     const ext = targetMeta.format === "JPEG" ? "jpg" : targetMeta.format === "HEIF" ? "heic" : targetMeta.format.toLowerCase();
     const base = (targetMeta.label || "badshop").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-._]+|[-._]+$/g, "") || "badshop";
     const filename = `${base}.${ext}`;
-    downloadBlob(payload.blob, filename);
+    await downloadBlob(payload.blob, filename);
     if (includeCredits) {
       const creditInfo = artifactId === targetId && credits ? credits : await rpc.request("credits.get", { artifact_id: artifactId });
       downloadBlob(new Blob([JSON.stringify(creditInfo, null, 2)], { type: "application/json" }), `${filename}.credits.json`);
     }
-    useUI.getState().set({ notice: `Downloaded ${filename}` });
+    if (!android) useUI.getState().set({ notice: `Downloaded ${filename}` });
   }
 
   async function reportSaved(path: string) {
@@ -170,8 +170,8 @@ export function ShareImage({ id, label, frame = 0 }: { id: string; label?: strin
     <p>{meta ? `${meta.width} × ${meta.height} · ${meta.format} · ${data.byteLength.toLocaleString()} bytes${session ? ` · Revision ${session.document_revision}` : ""}` : "Loading image…"}</p>
     {animated && <p>Copy uses frame {targetFrame + 1} of {meta?.frames}. Save original keeps the animation.</p>}
     {hosted ? <>
-      <p className="share-destination">Destination: Browser download. Check your device’s downloads.</p>
-      <p>Server copies go to {folder ?? "the server output folder"}. The operator may use temporary storage.</p>
+      <p className="share-destination">Destination: {android ? "Choose a file in Android’s save dialog." : "Browser download. Check your device’s downloads."}</p>
+      <p className="share-destination">Server copies go to {folder ?? "the server output folder"}. The operator may use temporary storage.</p>
       {meta && <p className="share-destination">Filename: {downloadFilename}</p>}
     </> : <>
       <p className="share-destination">Save to: {folder ?? "Loading output folder…"}</p>

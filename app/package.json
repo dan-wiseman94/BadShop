@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:android": "playwright test --config playwright.android.config.ts",
     "tauri": "tauri",
     "check:unused": "knip",
     "check:unused:strict": "knip --include files,dependencies,unlisted,unresolved"
