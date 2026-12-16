@@ -4,7 +4,7 @@ import type { BinaryArtifact } from './mediaWire';
 import { useStream } from './stream';
 import { deriveHealthUrl, resolveCoreWsUrl, rpc, RpcError } from "./rpc";
 import { useUI, showError, outputSelection } from "./store";
-import { getConnection, onCoreStatus } from "./native";
+import { getConnection, onCoreStatus, SignInRequired } from "./native";
 import { WIRE_SCHEMAS } from './wire.generated';
 import type {
   CoreEvent,
@@ -462,6 +462,11 @@ export function startCore() {
     } catch (error) {
       if (disposed || thisGeneration !== generation) return;
       recovering = false;
+      if (error instanceof SignInRequired) {
+        clearWakeup();
+        useUI.getState().set({ status: "signin" });
+        return;
+      }
       schedule();
       useUI.getState().set({ status: hosted ? (reconnect ? "connecting" : "failed") : "disconnected" });
       if (!reconnect) {

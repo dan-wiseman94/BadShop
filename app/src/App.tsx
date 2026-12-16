@@ -14,6 +14,7 @@ import {
   ClipboardPaste,
 } from "lucide-react";
 import { Chat } from "./components/Chat";
+import { HostedLogin } from "./components/HostedLogin";
 import { ON_DEVICE } from "./constants";
 import { Viewer } from "./components/Viewer";
 import { Timeline, ToolPalette } from "./components/Timeline";
@@ -34,6 +35,9 @@ import { action, importBlob, queries, readImportData, reconnectCore, run, startC
 import { rpc } from "./rpc";
 import { outputSelection, useCanvasArtifact, useUI } from "./store";
 import {
+  android,
+  chooseServer,
+  hostedUrl,
   clipboardImage,
   clipboardText,
   copyText,
@@ -147,7 +151,7 @@ export default function App() {
       ...(expectedRevision !== undefined ? { expected_revision: expectedRevision } : {}),
     });
     downloadBlob(archive.blob, archive.filename);
-    useUI.getState().set({ notice: `Download requested: ${archive.filename}. Check your browser downloads.` });
+    if (!android) useUI.getState().set({ notice: `Download requested: ${archive.filename}. Check your browser downloads.` });
     return true;
   }, []);
   const hostedSave = useCallback(
@@ -556,7 +560,9 @@ export default function App() {
     savePreference("welcome", "1");
     setWelcome(false);
   };
-  const disconnected = ui.status === "failed" || ui.status === "disconnected";
+  const disconnected = ui.status === "failed" || ui.status === "disconnected" || ui.status === "signin";
+  if (!native && (chooseServer || hostedUrl) && disconnected && !session)
+    return <HostedLogin error={ui.error} />;
   const wakeupMessage = ui.waking && ui.status !== "ready" && ui.status !== "failed"
     ? "Waking up processing server…" : null;
   return (
@@ -925,7 +931,8 @@ export default function App() {
           />
         </div>
       )}
-      {disconnected && (
+      {/* Keep the workbench mounted during reauthentication so unsent edits survive. */}
+      {ui.status === "signin" ? <HostedLogin error={ui.error} /> : disconnected && (
         <main className="core-error">
           <AlertTriangle size={40} />
           <h1>{ui.status === "failed" ? "The core could not start." : "The core connection was lost."}</h1>

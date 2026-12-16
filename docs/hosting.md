@@ -32,9 +32,9 @@ pnpm --dir app install --frozen-lockfile
 VITE_BADSHOP_CORE_URL=wss://core.example.org pnpm --dir app build
 ```
 
-Publish `app/dist` and open `https://badshop.pages.dev/#core_token=YOUR_TOKEN` privately. The browser removes the token from the address bar and keeps it in session storage for that core in the current tab. Keep the token out of frontend build variables, query strings and published links. On a cold start, the frontend probes `/healthz` and can display “Waking up processing server…” while connecting.
+Publish `app/dist` at the root of your HTTPS site. Open it and enter your server token. This fixed-endpoint build also accepts a private `#core_token=…` fragment, removes it from the address bar and keeps the token in session storage for that core in the current tab. Keep the token out of frontend build variables, query strings and published links. See [Android](android.md) for the portable web build and APK, which ask for a server address and token instead. On a cold start, the frontend probes `/healthz` and can display “Waking up processing server…” while connecting.
 
-The first connection requires the fragment unless the tab already has a token for that endpoint. On reconnect, a new core instance triggers autosave recovery even if the URL and token are unchanged. If no autosave is available for an existing document, the browser keeps the previous session and drafts in the window, offers in-place **Reconnect** and draft copying without reloading the page, and lets operators clear stored credentials via **Settings → Storage → Disconnect & forget server token**.
+On reconnect, a new core instance triggers autosave recovery even if the URL and token are unchanged. If no autosave is available for an existing document, the browser keeps the previous session and drafts in the window, offers in-place **Reconnect** and draft copying without reloading the page, and lets operators clear stored credentials via **Settings → Storage → Disconnect & forget server token**.
 
 With `BADSHOP_HOSTED=1` or `badshop-core serve --hosted`, **Share → Download image**
 transfers the selected file to your browser. For an animation, **Download original**

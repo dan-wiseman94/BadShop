@@ -1,0 +1,28 @@
+.phone-login {
+  display: grid;
+  gap: 18px;
+  max-width: 420px;
+  margin: 8dvh auto;
+  padding: 24px;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.app > .phone-login { margin-block: 0; overflow: auto; }
+.phone-login h1 { font-size: 24px; font-weight: bold; line-height: 1.2; }
+.phone-login form, .phone-login label { display: grid; gap: 8px; min-width: 0; }
+.phone-login form { gap: 16px; }
+.phone-login input, .phone-login button { min-height: 48px; }
+.phone-login p { font-size: 14px; color: var(--muted); }
+.phone-login [role=alert] { color: var(--text); font-weight: bold; }
+@media (max-width: 600px) {
+  .app .app-header { gap: 6px; padding: 6px 10px; }
+  .app-header .session-menu { margin-left: auto; }
+  .app-header .header-center, .app-header .header-actions { margin: 0; width: 100%; flex-wrap: wrap; gap: 4px; }
+  .app-header .header-actions :is(.quiet, .studio-launch) span { display: none; }
+  .app-header .header-actions .studio-launch { display: none; } /* Also in Workspace panels. */
+  .app-header .header-actions .export { margin-left: auto; }
+  .app .app-header button, .app .compact-panes button { min-height: 40px; padding: 6px 8px; }
+  .app-header .session-menu .dropdown { left: auto; right: 0; max-width: calc(100vw - 20px); }
+  .app .workbench { padding: 6px; }
+  .app .app-footer { min-height: 26px; padding: 2px 8px; }
+}

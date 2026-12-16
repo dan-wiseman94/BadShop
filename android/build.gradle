@@ -1,0 +1,36 @@
+plugins {
+    id 'com.android.application' version '8.12.3'
+}
+
+android {
+    namespace 'io.github.danwiseman94.badshop'
+    compileSdk 36
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    defaultConfig {
+        minSdk 28
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+    sourceSets.main {
+        assets.srcDirs = ['build/site']
+        res.srcDirs = ['build/res']
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
+
+tasks.named('preBuild') {
+    doFirst {
+        for (path in ['index.html', 'offline/phone.html', 'offline/engine.zip', 'offline/python/pyodide.asm.wasm']) {
+            if (!file("build/site/$path").isFile()) {
+                throw new GradleException("Missing $path. Prepare both frontends as described in docs/android.md.")
+            }
+        }
+    }
+}

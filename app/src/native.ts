@@ -50,6 +50,25 @@ export const onCloseRequested = (confirm: () => Promise<boolean>) => {
     closeConfirmers.delete(confirm);
   });
 };
+export const android = import.meta.env.MODE === "android";
+export const hostedUrl = android ? undefined : import.meta.env.VITE_BADSHOP_CORE_URL?.trim();
+export const chooseServer = android || (import.meta.env.MODE === "pwa" && !hostedUrl);
+export class SignInRequired extends Error {}
+let manualConnection: Connection | undefined;
+
+export function signIn(endpoint: string, token: string) {
+  const url = resolveCoreWsUrl({ url: hostedUrl || endpoint, token: "" });
+  if (!token.trim()) throw new Error("Enter your server token.");
+  if (chooseServer) {
+    if (!url.startsWith("wss://") || url.includes("?"))
+      throw new Error("Use the HTTPS or WSS server address without a query string.");
+    // Never take an operator-selected server or its token from an incoming link.
+    manualConnection = { url, token: token.trim(), hosted: true };
+  } else {
+    sessionStorage.setItem(`badshop.hosted.core_token:${url}`, token.trim());
+  }
+}
+
 export async function getConnection(): Promise<Connection> {
   if (native) return invoke<Connection>("core_connection");
   if (
@@ -61,7 +80,11 @@ export async function getConnection(): Promise<Connection> {
     const token = query.get("core_token");
     if (port > 0 && port < 65536 && token) return { port, token };
   }
-  return resolveHostedConnection({ VITE_BADSHOP_CORE_URL: import.meta.env.VITE_BADSHOP_CORE_URL });
+  if (chooseServer) {
+    if (!manualConnection) throw new SignInRequired();
+    return manualConnection;
+  }
+  return resolveHostedConnection({ VITE_BADSHOP_CORE_URL: hostedUrl });
 }
 
 export function resolveHostedConnection(env: Pick<ImportMetaEnv, "VITE_BADSHOP_CORE_URL">): Connection {
@@ -81,17 +104,26 @@ export function resolveHostedConnection(env: Pick<ImportMetaEnv, "VITE_BADSHOP_C
     if (supplied) sessionStorage.setItem(key, supplied);
   }
   const token = supplied || sessionStorage.getItem(key);
-  if (!token) throw new Error("Provide a hosted core token in the page URL fragment (#core_token=…).");
+  if (!token) throw new SignInRequired("Provide a hosted core token in the page URL fragment (#core_token=…).");
   return { url, token, hosted: true };
 }
 
 export function forgetHostedTokens() {
+  manualConnection = undefined;
   for (const key of Object.keys(sessionStorage)) {
     if (key.startsWith("badshop.hosted.core_token:")) sessionStorage.removeItem(key);
   }
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
+  if (android) {
+    if (!window.BadShopSave) throw new Error("Update Android System WebView to save files.");
+    return blob.arrayBuffer().then(bytes => {
+      window.BadShopSave!.postMessage(filename);
+      window.BadShopSave!.postMessage(bytes);
+    }).catch(() => window.alert("Could not prepare this download. Try a smaller file."));
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
